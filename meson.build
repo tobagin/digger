@@ -32,6 +32,8 @@ app_name = development ? 'Digger (Devel)' : 'Digger'
 conf_data = configuration_data()
 conf_data.set('VERSION', meson.project_version())
 conf_data.set('APP_ID', app_id)
+conf_data.set('GETTEXT_PACKAGE', meson.project_name())
+conf_data.set('LOCALEDIR', get_option('prefix') / get_option('localedir'))
 
 # Generate config file
 config_vala = configure_file(
@@ -108,6 +110,7 @@ executable('digger-vala',
     soup_dep
   ],
   vala_args: vala_args,
+  c_args: ['-DGETTEXT_PACKAGE="' + meson.project_name() + '"'],
   install: true,
   install_dir: get_option('bindir')
 )

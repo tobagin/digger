@@ -22,11 +22,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Configure
-        run: meson setup build -Ddevelopment=true
+      - name: Configure (development)
+        run: meson setup build-dev -Ddevelopment=true
 
-      - name: Build
-        run: meson compile -C build
+      - name: Build (development)
+        run: meson compile -C build-dev
 
-      - name: Test
-        run: meson test -C build --print-errorlogs
+      - name: Validate GSettings schema (development)
+        run: glib-compile-schemas --strict --dry-run build-dev/data
+
+      - name: Test (development)
+        run: meson test -C build-dev --print-errorlogs
+
+      - name: Configure (production)
+        run: meson setup build-prod -Ddevelopment=false
+
+      - name: Build (production)
+        run: meson compile -C build-prod
+
+      - name: Validate GSettings schema (production)
+        run: glib-compile-schemas --strict --dry-run build-prod/data
+
+      - name: Test (production)
+        run: meson test -C build-prod --print-errorlogs
