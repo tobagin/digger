@@ -34,10 +34,10 @@ namespace Digger {
         private GLib.ListStore results_model;
 
         public BatchLookupDialog () {
-            batch_manager = BatchLookupManager.get_instance ();
         }
 
         construct {
+            batch_manager = BatchLookupManager.get_instance ();
             setup_ui ();
             connect_signals ();
         }

@@ -308,7 +308,8 @@ namespace Digger {
             }
 
             var comparison = new ComparisonResult (domain, record_type);
-            int total = dns_servers.size;
+            var snapshot_servers = get_servers ();
+            int total = snapshot_servers.size;
             var ordered_results = new QueryResult?[total];
             uint completed = 0;
             int pending = total;
@@ -318,7 +319,7 @@ namespace Digger {
             SourceFunc resume = compare_servers.callback;
             for (int i = 0; i < total; i++) {
                 int idx = i;
-                var server = dns_servers[i];
+                var server = snapshot_servers[i];
                 dns_query.perform_query.begin (
                     domain,
                     record_type,
@@ -331,7 +332,9 @@ namespace Digger {
                     (obj, res) => {
                         ordered_results[idx] = dns_query.perform_query.end (res);
                         completed++;
-                        comparison_progress (completed, (uint) total);
+                        if (cancellable == null || !cancellable.is_cancelled ()) {
+                            comparison_progress (completed, (uint) total);
+                        }
                         pending--;
                         if (pending == 0) {
                             Idle.add ((owned) resume);

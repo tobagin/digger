@@ -18,10 +18,13 @@ namespace Digger {
 
         private TemplateManager tm;
 
-        public TemplateLibraryDialog () { Object (); tm = TemplateManager.get_instance (); }
+        public TemplateLibraryDialog () {
+            Object ();
+        }
 
         public override void constructed () {
             base.constructed ();
+            tm = TemplateManager.get_instance ();
             close_button.clicked.connect (() => close ());
             search_entry.search_changed.connect (refresh);
             listbox.row_activated.connect (on_row_activated);

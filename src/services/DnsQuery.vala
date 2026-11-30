@@ -103,6 +103,11 @@ namespace Digger {
                 bool success = yield run_command_async (command_args, cancellable, out standard_output, 
                                                       out standard_error, out exit_status);
 
+                if (cancellable != null && cancellable.is_cancelled ()) {
+                    timer.stop ();
+                    return null;
+                }
+
                 timer.stop ();
                 result.query_time_ms = timer.elapsed () * 1000;
                 result.raw_output = standard_output;

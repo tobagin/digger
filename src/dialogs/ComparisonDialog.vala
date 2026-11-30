@@ -80,8 +80,6 @@ namespace Digger {
         private bool discrepancy_row_added = false;
 
         public ComparisonDialog () {
-            comparison_manager = ComparisonManager.get_instance ();
-
             // Get query history from singleton if available
             query_history = null;
 
@@ -114,6 +112,7 @@ namespace Digger {
         }
 
         construct {
+            comparison_manager = ComparisonManager.get_instance ();
             custom_servers = new Gee.ArrayList<CustomServerItem> ();
             settings = try_get_settings ();
 
@@ -320,12 +319,20 @@ namespace Digger {
         }
 
         private string get_custom_server_subtitle (string server) {
-            if (ValidationUtils.is_valid_ipv4 (server)) {
-                return "Custom IPv4 resolver";
-            } else if (ValidationUtils.is_valid_ipv6 (server)) {
-                return "Custom IPv6 resolver";
+            string host;
+            int port;
+            if (ValidationUtils.parse_dns_server_endpoint (server, out host, out port)) {
+                string kind;
+                if (ValidationUtils.is_valid_ipv4 (host)) {
+                    kind = "Custom IPv4 resolver";
+                } else if (ValidationUtils.is_valid_ipv6 (host)) {
+                    kind = "Custom IPv6 resolver";
+                } else {
+                    kind = "Custom hostname resolver";
+                }
+                return port > 0 ? @"$kind (port $port)" : kind;
             }
-            return "Custom hostname resolver";
+            return "Custom DNS resolver";
         }
 
         private void show_custom_server_error (string message) {
