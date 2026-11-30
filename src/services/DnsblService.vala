@@ -53,12 +53,51 @@ namespace Digger {
             dns_query = new DnsQuery ();
         }
 
+        public async string? resolve_target_ipv4 (string input, out string? error_message) {
+            error_message = null;
+            string trimmed = ValidationUtils.strip_url (input);
+            if (trimmed.length == 0) {
+                error_message = "Enter an IPv4 address or domain name.";
+                return null;
+            }
+
+            if (ValidationUtils.is_valid_ipv4 (trimmed)) {
+                return trimmed;
+            }
+
+            if (ValidationUtils.is_valid_ipv6 (trimmed)) {
+                error_message = "IPv6 addresses are not supported by IPv4 DNS blacklists.";
+                return null;
+            }
+
+            if (!ValidationUtils.is_valid_hostname (trimmed)) {
+                error_message = "Enter a valid IPv4 address or domain name.";
+                return null;
+            }
+
+            var lookup = yield dns_query.perform_query (trimmed, RecordType.A);
+            if (lookup == null || lookup.status != QueryStatus.SUCCESS) {
+                string reason = (lookup != null) ? lookup.status.to_string () : "Lookup failed";
+                error_message = @"Could not resolve $(trimmed): $(reason)";
+                return null;
+            }
+
+            foreach (var rec in lookup.answer_section) {
+                if (rec.record_type == RecordType.A && ValidationUtils.is_valid_ipv4 (rec.value)) {
+                    return rec.value;
+                }
+            }
+
+            error_message = @"No IPv4 (A) record found for $(trimmed).";
+            return null;
+        }
+
         public async ArrayList<DnsblResult> check_ip (string ip_address) {
             var results = new ArrayList<DnsblResult> ();
-            string reversed_ip = reverse_ip (ip_address);
+            string? reversed_ip = reverse_ip (ip_address);
             
             if (reversed_ip == null) {
-                // Return empty or error if IP is invalid
+                // Return empty if IP is invalid
                 return results;
             }
 
@@ -111,10 +150,11 @@ namespace Digger {
             }
         }
 
-        private string? reverse_ip (string ip) {
-            // Simple IPv4 reverser
-            // 1.2.3.4 -> 4.3.2.1
-            var parts = ip.split (".");
+        internal static string? reverse_ip (string ip) {
+            if (!ValidationUtils.is_valid_ipv4 (ip)) {
+                return null;
+            }
+            var parts = ip.strip ().split (".");
             if (parts.length != 4) return null;
             
             return @"$(parts[3]).$(parts[2]).$(parts[1]).$(parts[0])";

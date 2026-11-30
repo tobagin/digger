@@ -95,3 +95,21 @@ dns_query_test_exe = executable('test-dns-query',
 )
 
 test('dns-query', dns_query_test_exe)
+
+services_test_exe = executable('test-services',
+  'test-services.vala',
+  project_root / 'src/models/DnsRecord.vala',
+  project_root / 'src/services/DnsQuery.vala',
+  project_root / 'src/services/DnsblService.vala',
+  project_root / 'src/services/MonitorService.vala',
+  project_root / 'src/utils/ValidationUtils.vala',
+  project_root / 'src/utils/Constants.vala',
+  config_vala,
+  dependencies: [
+    gio_dep,
+    gee_dep,
+    json_glib_dep,
+  ],
+)
+
+test('services', services_test_exe)

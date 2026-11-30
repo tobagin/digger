@@ -39,10 +39,12 @@ namespace Digger {
             var entry = new Adw.EntryRow () { title = "Domain" };
             var type_row = new Adw.ComboRow () { title = "Record Type" };
             type_row.model = new Gtk.StringList (RECORD_TYPES);
+            var server_entry = new Adw.EntryRow () { title = "DNS Server (optional)" };
 
             var group = new Adw.PreferencesGroup ();
             group.add (entry);
             group.add (type_row);
+            group.add (server_entry);
 
             var dialog = new Adw.AlertDialog ("Add Watch", null);
             dialog.set_extra_child (group);
@@ -61,11 +63,18 @@ namespace Digger {
                     show_status ("Enter a valid domain.");
                     return;
                 }
+                string dns_server = server_entry.text.strip ();
+                if (dns_server.length > 0 && !ValidationUtils.validate_dns_server (dns_server)) {
+                    show_status ("Enter a valid DNS server (IPv4, IPv6, or hostname).");
+                    return;
+                }
                 var record_type = RecordType.from_string (RECORD_TYPES[type_row.selected]);
-                if (service.add_watch (domain, record_type)) {
-                    show_status ("Now watching %s.".printf (domain));
+                if (service.add_watch (domain, record_type, dns_server)) {
+                    show_status (dns_server.length > 0
+                        ? "Now watching %s @ %s.".printf (domain, dns_server)
+                        : "Now watching %s.".printf (domain));
                 } else {
-                    show_status ("Already watching that domain and type.");
+                    show_status ("Already watching that domain, type, and resolver.");
                 }
             });
 
@@ -89,7 +98,10 @@ namespace Digger {
 
             foreach (var watch in service.get_watches ()) {
                 var row = new Adw.ActionRow ();
-                row.title = "%s  (%s)".printf (watch.domain, watch.record_type.to_string ());
+                row.use_markup = false;
+                row.title = watch.dns_server.length > 0
+                    ? "%s  (%s @ %s)".printf (watch.domain, watch.record_type.to_string (), watch.dns_server)
+                    : "%s  (%s)".printf (watch.domain, watch.record_type.to_string ());
                 string subtitle = watch.status_line ();
                 if (watch.last_checked != "") {
                     subtitle += "  •  " + watch.last_checked;

@@ -12,6 +12,7 @@ namespace Digger {
     public class MonitorWatch : Object {
         public string domain { get; set; }
         public RecordType record_type { get; set; }
+        public string dns_server { get; set; default = ""; }
         public string last_signature { get; set; default = ""; }
         public string last_checked { get; set; default = ""; }
         // "" = never checked, "ok" = records found, "empty" = no records,
@@ -19,13 +20,14 @@ namespace Digger {
         public string last_status { get; set; default = ""; }
         public bool changed { get; set; default = false; }
 
-        public MonitorWatch (string domain, RecordType record_type) {
+        public MonitorWatch (string domain, RecordType record_type, string dns_server = "") {
             this.domain = domain;
             this.record_type = record_type;
+            this.dns_server = dns_server.strip ();
         }
 
         public string key () {
-            return @"$domain|$(record_type.to_string ())";
+            return @"$domain|$(record_type.to_string ())|$dns_server";
         }
 
         // Human-readable status line for the list row.
@@ -74,14 +76,15 @@ namespace Digger {
             file_path = Path.build_filename (dir, MONITORS_FILE);
             load ();
             reschedule ();
+            settings.changed["monitor-interval-minutes"].connect (reschedule);
         }
 
         public Gee.List<MonitorWatch> get_watches () {
             return watches.read_only_view;
         }
 
-        public bool add_watch (string domain, RecordType record_type) {
-            var watch = new MonitorWatch (domain, record_type);
+        public bool add_watch (string domain, RecordType record_type, string dns_server = "") {
+            var watch = new MonitorWatch (domain, record_type, dns_server);
             foreach (var existing in watches) {
                 if (existing.key () == watch.key ()) {
                     return false;  // already watching
@@ -107,7 +110,8 @@ namespace Digger {
         }
 
         private async void check_one (MonitorWatch watch) {
-            var result = yield dns_query.perform_query (watch.domain, watch.record_type);
+            string? server = watch.dns_server.length > 0 ? watch.dns_server : null;
+            var result = yield dns_query.perform_query (watch.domain, watch.record_type, server);
             watch.last_checked = new DateTime.now_local ().format ("%Y-%m-%d %H:%M");
 
             if (result == null || result.status != QueryStatus.SUCCESS) {
@@ -184,7 +188,8 @@ namespace Digger {
                     var obj = element.get_object ();
                     var watch = new MonitorWatch (
                         obj.get_string_member ("domain"),
-                        RecordType.from_string (obj.get_string_member ("record_type")));
+                        RecordType.from_string (obj.get_string_member ("record_type")),
+                        obj.has_member ("dns_server") ? obj.get_string_member ("dns_server") : "");
                     if (obj.has_member ("last_signature")) {
                         watch.last_signature = obj.get_string_member ("last_signature");
                     }
@@ -211,6 +216,10 @@ namespace Digger {
                     builder.add_string_value (watch.domain);
                     builder.set_member_name ("record_type");
                     builder.add_string_value (watch.record_type.to_string ());
+                    if (watch.dns_server.length > 0) {
+                        builder.set_member_name ("dns_server");
+                        builder.add_string_value (watch.dns_server);
+                    }
                     builder.set_member_name ("last_signature");
                     builder.add_string_value (watch.last_signature);
                     builder.set_member_name ("last_checked");
@@ -224,6 +233,10 @@ namespace Digger {
                 var generator = new Json.Generator ();
                 generator.set_root (builder.get_root ());
                 generator.pretty = true;
+                string? dir = Path.get_dirname (file_path);
+                if (dir != null) {
+                    DirUtils.create_with_parents (dir, 0700);
+                }
                 var file = File.new_for_path (file_path);
                 file.replace_contents (generator.to_data (null).data, null, false,
                                        FileCreateFlags.NONE, null, null);

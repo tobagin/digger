@@ -48,35 +48,61 @@ namespace Digger {
         private void on_check_clicked () {
             string input = input_entry.text.strip ();
             if (input.length == 0) return;
-
-            // TODO: If input is a domain, resolve to IP first? 
-            // For now, assume IP or let service handle basic validation
-            
             perform_check.begin (input);
         }
 
-        private async void perform_check (string ip) {
+        private async void perform_check (string input) {
             spinner.visible = true;
             spinner.start ();
             status_label.visible = true;
-            status_label.label = "Checking blacklists...";
+            status_label.remove_css_class ("error");
+            status_label.label = ValidationUtils.is_valid_ipv4 (input)
+                ? "Checking blacklists..."
+                : @"Resolving $(input)...";
             input_entry.sensitive = false;
             
             // Clear previous results
             UiUtils.clear_children (results_box);
 
-            // Start check
-            var results = yield dnsbl_service.check_ip (ip);
+            string? resolve_error = null;
+            string? resolved_ip = yield dnsbl_service.resolve_target_ipv4 (input, out resolve_error);
+            if (resolved_ip == null) {
+                spinner.stop ();
+                spinner.visible = false;
+                status_label.add_css_class ("error");
+                status_label.label = resolve_error ?? "Invalid IPv4 address or domain.";
+                input_entry.sensitive = true;
+                return;
+            }
 
+            status_label.label = (resolved_ip != input)
+                ? @"Checking blacklists for $(resolved_ip) (resolved from $(input))..."
+                : @"Checking blacklists for $(resolved_ip)...";
+
+            // Start check
+            var results = yield dnsbl_service.check_ip (resolved_ip);
+
+            int listed_count = 0;
             // Populate results
             foreach (var result in results) {
+                if (result.status == DnsblStatus.LISTED) {
+                    listed_count++;
+                }
                 var row = create_result_row (result);
                 results_box.append (row);
             }
 
             spinner.stop ();
             spinner.visible = false;
-            status_label.visible = false;
+            if (results.size == 0) {
+                status_label.add_css_class ("error");
+                status_label.label = "No blacklist checks could be completed.";
+            } else {
+                string target_desc = (resolved_ip != input) ? @"$(input) → $(resolved_ip)" : resolved_ip;
+                status_label.label = listed_count == 0
+                    ? @"$(target_desc): Clean across $(results.size) blacklists."
+                    : @"$(target_desc): Listed on $(listed_count) of $(results.size) blacklists.";
+            }
             input_entry.sensitive = true;
         }
 
