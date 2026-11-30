@@ -13,30 +13,29 @@ A modern, feature-rich DNS lookup tool for the GNOME Desktop.
 
 </div>
 
-## 🎉 Version 2.9.0 - Latest Release
+## 🎉 Version 2.10.0 - Latest Release
 
-**Digger 2.9.0** adds four new DNS tools, moves to the GNOME 51 runtime, and refreshes the bundled DNS tooling.
+**Digger 2.10.0** adds side-by-side custom resolver comparison for split-DNS / VPN debugging, custom DNS ports, richer `dig` metadata, and core DNS engine & UI fixes.
 
 ### ✨ Key Features
 
-- **🔍 Advanced DNS Queries**: Support for all major DNS record types with DNSSEC validation.
+- **🔍 Advanced DNS Queries**: Support for all major DNS record types with DNSSEC validation, custom ports, and response flags (`AD`/`AA`/`TC`).
+- **⚖️ Side-by-Side Resolver Comparison**: Compare System Default, public presets, and saved custom resolvers (like VPN DNS servers) in parallel with split-DNS diff highlighting (`Ctrl+M`).
 - **🌍 Propagation Check**: Compare a record across eight public resolvers to see how far it has propagated.
-- **🛡️ DNS Blacklist Checking**: Check IPs against multiple RBL providers in parallel.
+- **🛡️ DNS Blacklist Checking**: Check IPs or domains against multiple RBL providers in parallel.
 - **🔒 Malware Domain Checking**: VirusTotal + Spamhaus DBL threat intel with safety scoring (Ctrl+Shift+T).
 - **📊 Performance Monitor**: Real-time DNS latency visualization for major providers.
 - **🌐 WHOIS Integration**: Domain registration lookup with intelligent caching.
 - **📱 Responsive Design**: Beautiful adaptive layout for all screen sizes.
 
-### 🆕 What's New in 2.9.0
+### 🆕 What's New in 2.10.0
 
-- **Malware Domain Checking**: VirusTotal and Spamhaus DBL threat intelligence with 0-100 safety scoring (`Ctrl+Shift+T`).
-- **Query Templates & Macros**: Save and reuse named query templates with `{{param}}` substitution, persisted across restarts (`Ctrl+Shift+L`).
-- **DNS Record Validator**: RFC syntax and compliance checks for A/AAAA/CNAME/MX/TXT/NS/SOA records.
-- **IPv6 Connectivity Testing**: Dual-stack detection and AAAA reachability over IPv6 transport.
-- **GNOME 51 Runtime**: Built against the current GNOME platform.
-- **BIND 9.20**: The bundled `dig` moves from the end-of-life 9.16 branch to 9.20.29.
-- **Working DNSSEC Validation**: `dig` is now built with OpenSSL, so signed responses are genuinely verified.
-- **Automated Tests**: First `meson test` suite, wired into CI.
+- **Side-by-Side & Custom Resolver Comparison**: Add any custom IPv4, IPv6, hostname, or `host:port` resolver (persisted across sessions) and compare answers side by side with status and record diff highlighting (`Ctrl+M`).
+- **Parallel Comparisons & Cancellation**: Server comparisons run concurrently with clean cancellation for in-flight `dig` lookups.
+- **Responding Server & DNS Flags**: Displays the actual responding resolver IP (`;; SERVER:`) and header flags (`AD`, `AA`, `TC`) in results and System Default comparison cards.
+- **DNSBL Domain Lookup & Monitor Resolvers**: Automatically resolves domains to IPv4 in DNSBL checks (`Ctrl+Shift+B`) and supports per-watch custom resolvers in Domain Monitoring (`Ctrl+Shift+W`).
+- **Pre-Filled Tool Dialogs**: Tool dialogs inherit the active lookup domain/IP automatically.
+- **Core Reliability Fixes**: Fixed `Copy as dig command` for System Default lookups, live DNSSEC `SECURE`/`BOGUS` detection, quoted `TXT` spacing, GTK4/Libadwaita breakpoint warnings, and dialog startup bugs.
 
 For detailed release notes and version history, see [CHANGELOG.md](CHANGELOG.md).
 

@@ -66,6 +66,19 @@
   <launchable type="desktop-id">@APP_ID@.desktop</launchable>
 
   <releases>
+    <release version="2.10.0" date="2026-11-30">
+      <description>
+        <p>Side-by-side custom resolver comparison for split-DNS and VPN debugging, plus core DNS engine and UI fixes</p>
+        <ul>
+          <li>Custom DNS resolvers (IPv4, IPv6, hostname, and custom ports) with persistence and a responsive side-by-side comparison view (Ctrl+M)</li>
+          <li>Parallel server comparisons with status mismatch detection, per-record diff highlighting, and responding resolver IP display</li>
+          <li>Responding server IP and DNS header flags (AD, AA, TC) displayed in query results</li>
+          <li>Automatic domain-to-IPv4 resolution and inline error reporting in DNS Blacklist Check</li>
+          <li>Optional per-watch DNS server in Domain Monitoring and automatic pre-filling of tool dialogs from the active lookup</li>
+          <li>Fixed Copy as dig command for default lookups, DNSSEC AD/BOGUS validation, TXT spacing preservation, query cancellation, and dialog startup bugs</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.3" date="2026-11-27">
       <description>
         <p>Maintenance release fixing Flatpak manifest metadata</p>

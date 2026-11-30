@@ -5,6 +5,28 @@ All notable changes to Digger will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-11-30
+
+### Added
+- **Side-by-Side & Custom Resolver Comparison (`Ctrl+M`)**: Add any custom IPv4, IPv6, or hostname DNS resolver (including custom ports like `10.0.0.53:5353`) alongside presets and System Default, persisted across sessions in GSettings (`custom-comparison-servers`). Results now render in a responsive two-column side-by-side layout (collapsing to one column on narrow windows), highlight differing records and response statuses (`SUCCESS` vs `NXDOMAIN`/`TIMEOUT`) with **Differs** badges for split-DNS / VPN debugging, and show the actual responding resolver IP under System Default.
+- **Custom DNS Port Support**: Accept `host:port`, `host#port`, and `[ipv6]:port` endpoints (translated to `dig -p <port>`) across DNS queries, comparisons, and generated `dig` commands.
+- **Responding Server & Response Flags**: Parse `;; SERVER:` and DNS header flags (`AD`, `AA`, `TC`) from `dig` output and display them in Query Statistics and System Default comparison cards.
+- **Per-Watch Resolvers in Domain Monitor (`Ctrl+Shift+W`)**: Optionally specify a custom DNS server per watched domain (persisted in `monitors.json`) and dynamically reschedule when `monitor-interval-minutes` changes.
+- **DNSBL Domain Resolution (`Ctrl+Shift+B`)**: Resolve domain names to their IPv4 `A` record automatically before checking RBLs, with clear inline error feedback for IPv6, `NXDOMAIN`, or malformed input.
+- **Pre-Filled Tool Dialogs**: Opening Comparison, Propagation, DNSSEC Chain, Subdomain Scan, Threat Check, or DNSBL while viewing a lookup now pre-populates the active domain/IP.
+- **Expanded Automated Test Suite**: Added unit test suites `tests/test-comparison.vala`, `tests/test-dns-query.vala`, and `tests/test-services.vala` (7 test suites total) and expanded CI to test both development and production builds with strict GSettings schema validation.
+
+### Changed
+- **Parallel Server Comparison**: `ComparisonManager` now queries all selected DNS servers concurrently with deterministic result ordering and cancellation support when closing the dialog or starting a new comparison.
+- **Query Cancellation**: Propagated `GLib.Cancellable` into `DnsQuery` subprocesses so superseded or cleared lookups cancel cleanly without leaving orphaned `dig` processes.
+- **Localization Setup**: Wired `GETTEXT_PACKAGE` / `LOCALEDIR` initialization in `Main.vala` and refreshed `po/POTFILES` to match the current source tree.
+
+### Fixed
+- **Copy as `dig` Command**: Recognized `"System default"` in `CommandGenerator` so default lookups no longer generate `dig @'System default'`, and included `-x`, `+dnssec`, and `-p` flags accurately.
+- **DNSSEC Validation Accuracy**: Extracted `RRSIG` records returned directly inside `+dnssec` `DNSKEY`/`DS` responses (avoiding false `BOGUS` verdicts when resolvers reject bare `QTYPE=RRSIG`) and marked `DNSKEY`/`DS` `SERVFAIL` as `BOGUS` even when the parent `DS` carries `AD=true`.
+- **dig Parsing & Input Validation**: Preserved internal spaces inside quoted `TXT` records, mapped `REFUSED` errors, tightened IPv6 domain validation, validated `dns_server` arguments before invoking `dig`, and demoted expected DNS timeouts from `critical()` to `warning()`.
+- **GTK4 / Libadwaita Runtime Warnings & Dialog Bugs**: Moved invalid widget-level `Adw.Breakpoint` declarations to `DiggerWindow` via `compact-layout` properties, added minimum sizes to breakpoint-using dialogs, fixed GObject construction-order `NULL` manager bugs in `TemplateLibraryDialog` and `BatchLookupDialog`, and guarded WHOIS / Threat Intel / DNSSEC async callbacks against stale result overwrites.
+
 ## [2.9.3] - 2026-11-27
 
 ### Fixed

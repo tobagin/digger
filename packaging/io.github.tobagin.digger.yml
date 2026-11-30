@@ -109,4 +109,4 @@ modules:
     sources:
       - type: git
         url: https://github.com/tobagin/digger.git
-        tag: v2.9.3
+        tag: v2.10.0
