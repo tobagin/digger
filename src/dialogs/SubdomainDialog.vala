@@ -38,6 +38,13 @@ namespace Digger {
             service.progress.connect (on_progress);
         }
 
+        public void set_initial_domain (string domain) {
+            string trimmed = domain.strip ();
+            if (trimmed.length > 0) {
+                input_entry.text = trimmed;
+            }
+        }
+
         [GtkCallback]
         private void on_check_clicked () {
             string domain = input_entry.text.strip ();

@@ -15,6 +15,8 @@ namespace Digger {
     [GtkTemplate (ui = "/io/github/tobagin/digger/enhanced-result-view.ui")]
 #endif
     public class EnhancedResultView : Gtk.Box {
+        [GtkChild] private unowned Gtk.Box summary_box;
+        [GtkChild] private unowned Gtk.Box buttons_box;
         [GtkChild] private unowned Gtk.Label summary_label;
         [GtkChild] private unowned Gtk.Box content_box;
         [GtkChild] private unowned Gtk.ProgressBar progress_bar;
@@ -29,8 +31,25 @@ namespace Digger {
         
         private DnsPresets dns_presets;
         private GLib.Settings settings;
+        private bool _compact_layout = false;
         
         public bool show_detailed_ttl { get; set; default = false; }
+
+        public bool compact_layout {
+            get { return _compact_layout; }
+            set {
+                if (_compact_layout == value) return;
+                _compact_layout = value;
+                summary_box.orientation = value ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL;
+                summary_box.spacing = 12;
+                buttons_box.halign = value ? Gtk.Align.FILL : Gtk.Align.END;
+                int btn_h = value ? 44 : -1;
+                export_button.height_request = btn_h;
+                copy_command_button.height_request = btn_h;
+                raw_output_button.height_request = btn_h;
+                clear_button.height_request = btn_h;
+            }
+        }
 
         construct {
             settings = new GLib.Settings (Config.APP_ID);
@@ -451,6 +470,36 @@ namespace Digger {
             count_label.add_css_class ("monospace");
             count_row.add_suffix (count_label);
             stats_group.add (count_row);
+
+            // Responding server IP (parsed from `;; SERVER:`)
+            if (result.responding_server != null && result.responding_server.length > 0) {
+                var server_row = new Adw.ActionRow () {
+                    title = "Responding Server",
+                    subtitle = result.responding_server,
+                    use_markup = false
+                };
+                server_row.add_suffix (make_copy_button (result.responding_server));
+                stats_group.add (server_row);
+            }
+
+            // DNS header flags (AD / AA / TC)
+            var flags = new Gee.ArrayList<string> ();
+            if (result.dnssec_ad_flag) flags.add ("AD (DNSSEC Authenticated)");
+            if (result.is_authoritative) flags.add ("AA (Authoritative)");
+            if (result.is_truncated) flags.add ("TC (Truncated)");
+            if (flags.size > 0) {
+                var flags_row = new Adw.ActionRow () {
+                    title = "Response Flags",
+                    subtitle = string.joinv ("  •  ", flags.to_array ()),
+                    use_markup = false
+                };
+                if (result.dnssec_ad_flag) {
+                    var ad_icon = new Gtk.Image.from_icon_name ("security-high-symbolic");
+                    ad_icon.add_css_class ("success");
+                    flags_row.add_prefix (ad_icon);
+                }
+                stats_group.add (flags_row);
+            }
             
             content_box.append (stats_group);
         }
@@ -708,39 +757,38 @@ namespace Digger {
             dnssec_group.add (status_row);
             content_box.append (dnssec_group);
 
+            var target_result = current_result;
             var validator = new DnssecValidator ();
             validator.validate_domain.begin (domain, null, (obj, res) => {
-                try {
-                    var result = validator.validate_domain.end (res);
+                var result = validator.validate_domain.end (res);
+                if (current_result != target_result) {
+                    return;
+                }
 
-                    status_row.remove (spinner);
+                status_row.remove (spinner);
 
-                    var icon = new Gtk.Image.from_icon_name (result.status.get_icon_name ()) {
-                        pixel_size = 24
+                var icon = new Gtk.Image.from_icon_name (result.status.get_icon_name ()) {
+                    pixel_size = 24
+                };
+
+                status_row.subtitle = result.get_summary ();
+                status_row.add_suffix (icon);
+
+                if (result.is_dnssec_enabled () || result.status == DnssecStatus.BOGUS) {
+                    var details_expander = new Adw.ExpanderRow () {
+                        title = "Chain of Trust"
                     };
 
-                    status_row.subtitle = result.get_summary ();
-                    status_row.add_suffix (icon);
-
-                    if (result.is_dnssec_enabled ()) {
-                        var details_expander = new Adw.ExpanderRow () {
-                            title = "Chain of Trust"
+                    foreach (var entry in result.chain_of_trust) {
+                        var entry_row = new Adw.ActionRow () {
+                            title = entry,
+                            use_markup = false
                         };
-
-                        foreach (var entry in result.chain_of_trust) {
-                            var entry_row = new Adw.ActionRow () {
-                                title = entry
-                            };
-                            entry_row.add_css_class ("monospace");
-                            details_expander.add_row (entry_row);
-                        }
-
-                        dnssec_group.add (details_expander);
+                        entry_row.add_css_class ("monospace");
+                        details_expander.add_row (entry_row);
                     }
-                } catch (Error e) {
-                    warning ("DNSSEC validation error: %s", e.message);
-                    status_row.remove (spinner);
-                    status_row.subtitle = "Validation failed";
+
+                    dnssec_group.add (details_expander);
                 }
             });
         }

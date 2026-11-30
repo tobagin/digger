@@ -127,13 +127,19 @@ namespace Digger {
             ShortcutsDialog.present (main_window);
         }
 
+        private string get_active_target () {
+            return main_window != null ? main_window.get_active_target () : "";
+        }
+
         private void on_threat_check_action () {
             var threat_dialog = new ThreatCheckDialog (main_window);
+            threat_dialog.set_initial_target (get_active_target ());
             threat_dialog.present (main_window);
         }
 
         private void on_dnsbl_check_action () {
             var dnsbl_dialog = new DnsblDialog (main_window);
+            dnsbl_dialog.set_initial_target (get_active_target ());
             dnsbl_dialog.present (main_window);
         }
 
@@ -144,16 +150,19 @@ namespace Digger {
 
         private void on_propagation_check_action () {
             var dialog = new PropagationDialog (main_window);
+            dialog.set_initial_domain (get_active_target ());
             dialog.present (main_window);
         }
 
         private void on_subdomain_scan_action () {
             var dialog = new SubdomainDialog (main_window);
+            dialog.set_initial_domain (get_active_target ());
             dialog.present (main_window);
         }
 
         private void on_dnssec_chain_action () {
             var dialog = new DnssecDialog (main_window);
+            dialog.set_initial_domain (get_active_target ());
             dialog.present (main_window);
         }
 

@@ -132,6 +132,14 @@ namespace Digger {
             }
         }
 
+        public void set_initial_domain (string domain) {
+            string trimmed = domain.strip ();
+            if (trimmed.length > 0) {
+                domain_entry.text = trimmed;
+                validate_input ();
+            }
+        }
+
         private GLib.Settings? try_get_settings () {
             var source = GLib.SettingsSchemaSource.get_default ();
             if (source == null) {
@@ -507,6 +515,11 @@ namespace Digger {
                     hexpand = true,
                     valign = Gtk.Align.START
                 };
+                if (server_result.responding_server != null &&
+                    server_result.responding_server.length > 0 &&
+                    server_name == "System Default") {
+                    server_group.description = @"Answered by $(server_result.responding_server)";
+                }
                 server_group.header_suffix = create_status_badge (server_result.status);
 
                 if (server_result.status == QueryStatus.SUCCESS) {

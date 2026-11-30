@@ -40,8 +40,24 @@ namespace Digger {
         private GLib.Settings settings;
         private QueryPreset? active_preset = null;
         private bool applying_preset = false;
+        private bool _compact_layout = false;
         
         public signal void query_requested (string domain, RecordType record_type, string? dns_server, bool request_dnssec);
+
+        public bool compact_layout {
+            get { return _compact_layout; }
+            set {
+                if (_compact_layout == value) return;
+                _compact_layout = value;
+                query_button.height_request = value ? 44 : -1;
+                favorite_button.height_request = value ? 44 : -1;
+                favorite_button.width_request = value ? 44 : -1;
+                paste_button.height_request = value ? 44 : -1;
+                paste_button.width_request = value ? 44 : -1;
+                quick_presets_box.orientation = value ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL;
+                quick_presets_box.spacing = value ? 6 : 8;
+            }
+        }
         
         public bool query_in_progress { 
             get { return _query_in_progress; }

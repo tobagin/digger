@@ -1,5 +1,4 @@
 using Gtk 4.0;
-using Adw 1;
 
 template $DiggerEnhancedResultView : Box {
   orientation: vertical;
@@ -8,19 +7,6 @@ template $DiggerEnhancedResultView : Box {
   margin-bottom: 12;
   margin-start: 12;
   margin-end: 12;
-
-  Adw.Breakpoint {
-    condition ("max-width: 768sp")
-    setters {
-      summary_box.orientation: vertical;
-      summary_box.spacing: 12;
-      buttons_box.halign: fill;
-      export_button.height-request: 44;
-      copy_command_button.height-request: 44;
-      raw_output_button.height-request: 44;
-      clear_button.height-request: 44;
-    }
-  }
 
   ProgressBar progress_bar {
     visible: false;

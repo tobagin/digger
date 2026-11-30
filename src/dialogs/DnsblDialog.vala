@@ -37,6 +37,13 @@ namespace Digger {
             dnsbl_service = new DnsblService ();
         }
 
+        public void set_initial_target (string target) {
+            string trimmed = target.strip ();
+            if (trimmed.length > 0) {
+                input_entry.text = trimmed;
+            }
+        }
+
         [GtkCallback]
         private void on_check_clicked () {
             string input = input_entry.text.strip ();

@@ -29,6 +29,8 @@ namespace Digger {
         private WhoisService whois_service;
         private ThreatIntelService threat_service;
         private Ipv6Service ipv6_service;
+        private int query_seq = 0;
+        private Cancellable? query_cancellable = null;
         private int ipv6_request_seq = 0;
         private Cancellable? ipv6_cancellable = null;
         private QueryHistory query_history;
@@ -271,6 +273,16 @@ namespace Digger {
         }
 
         private void clear_results () {
+            query_seq++;
+            if (query_cancellable != null) {
+                query_cancellable.cancel ();
+                query_cancellable = null;
+            }
+            if (ipv6_cancellable != null) {
+                ipv6_cancellable.cancel ();
+                ipv6_cancellable = null;
+            }
+            query_in_progress = false;
             result_view.clear_results ();
             query_form.clear_form ();
             query_form.set_reverse_lookup (false);
@@ -280,10 +292,12 @@ namespace Digger {
             query_form.focus_domain_entry ();
         }
 
+        public string get_active_target () {
+            return query_form.get_domain ().strip ();
+        }
+
         private void on_query_requested (string domain, RecordType record_type, string? dns_server, bool request_dnssec) {
-            if (!query_in_progress) {
-                perform_query_with_params.begin (domain, record_type, dns_server, request_dnssec);
-            }
+            perform_query_with_params.begin (domain, record_type, dns_server, request_dnssec);
         }
 
         private async void perform_query_with_params (string domain, RecordType record_type, string? dns_server, bool request_dnssec) {
@@ -292,6 +306,13 @@ namespace Digger {
                 return;
             }
 
+            // Cancel any in-flight query so newer lookups take precedence cleanly
+            if (query_cancellable != null) {
+                query_cancellable.cancel ();
+            }
+            query_cancellable = new Cancellable ();
+            var active_cancellable = query_cancellable;
+            int active_seq = ++query_seq;
             query_in_progress = true;
             
             // Use the provided DNS server
@@ -310,18 +331,24 @@ namespace Digger {
                 query_form.get_reverse_lookup (),
                 query_form.get_trace_path (),
                 query_form.get_short_output (),
-                request_dnssec
+                request_dnssec,
+                active_cancellable
             );
+
+            // Ignore cancelled or superseded queries
+            if (active_seq != query_seq || active_cancellable.is_cancelled ()) {
+                return;
+            }
 
             if (result != null) {
                 // Check if auto-WHOIS lookup is enabled
                 var settings = new GLib.Settings (Config.APP_ID);
                 if (settings.get_boolean ("auto-whois-lookup")) {
                     // Fetch WHOIS data asynchronously (don't block on it)
-                    fetch_whois_data.begin (result);
+                    fetch_whois_data.begin (result, active_seq);
                 }
                 if (settings.get_boolean ("threat-intel-enabled")) {
-                    fetch_threat_data.begin (result);
+                    fetch_threat_data.begin (result, active_seq);
                 }
 
                 result_view.show_result (result);
@@ -337,11 +364,17 @@ namespace Digger {
                 }
             }
 
-            query_in_progress = false;
+            if (active_seq == query_seq) {
+                query_in_progress = false;
+            }
         }
 
-        private async void fetch_whois_data (QueryResult result) {
+        private async void fetch_whois_data (QueryResult result, int seq) {
             var whois_data = yield whois_service.perform_whois_query (result.domain);
+            if (seq != query_seq) {
+                debug ("WHOIS result stale (seq %d != %d), ignoring", seq, query_seq);
+                return;
+            }
             if (whois_data != null) {
                 result.whois_data = whois_data;
                 // Refresh the result view to show WHOIS data
@@ -359,8 +392,12 @@ namespace Digger {
             debug ("WHOIS query failed: %s", error_message);
         }
 
-        private async void fetch_threat_data (QueryResult result) {
+        private async void fetch_threat_data (QueryResult result, int seq) {
             var threat_data = yield threat_service.perform_check (result.domain);
+            if (seq != query_seq) {
+                debug ("Threat intel result stale (seq %d != %d), ignoring", seq, query_seq);
+                return;
+            }
             if (threat_data != null) {
                 result.threat_intel_data = threat_data;
                 result_view.show_result (result);
@@ -524,6 +561,10 @@ namespace Digger {
         private void show_comparison_dialog () {
             var dialog = new ComparisonDialog ();
             dialog.set_query_history (query_history);
+            string target = get_active_target ();
+            if (target.length > 0) {
+                dialog.set_initial_domain (target);
+            }
             dialog.present (this);
         }
 

@@ -90,6 +90,8 @@ menu main_menu {
 }
 
 template $DiggerWindow: Adw.ApplicationWindow {
+  width-request: 360;
+  height-request: 400;
   default-width: 900;
   default-height: 725;
   title: "Digger";
@@ -101,6 +103,8 @@ template $DiggerWindow: Adw.ApplicationWindow {
       history_popover.width-request: 320;
       history_button.height-request: 44;
       menu_button.height-request: 44;
+      query_form.compact-layout: true;
+      result_view.compact-layout: true;
     }
   }
 
