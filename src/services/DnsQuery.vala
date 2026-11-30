@@ -115,7 +115,7 @@ namespace Digger {
                 if (!success) {
                     result.status = QueryStatus.NETWORK_ERROR;
                     // SEC-009: Log full error, but send sanitized message to signal
-                    critical ("Command execution failed: %s", standard_error);
+                    warning ("Command execution failed: %s", standard_error);
                     query_failed ("Query execution failed. Please check your network connection.");
                     return result;
                 }
@@ -126,7 +126,7 @@ namespace Digger {
                         result.status = QueryStatus.SERVFAIL; // Fallback
                     }
                     // SEC-009: Log full error details
-                    critical ("Query failed with exit code %d: %s", exit_status, standard_error);
+                    warning ("Query failed with exit code %d: %s", exit_status, standard_error);
                     query_failed ("DNS query failed. The domain may not exist or the server is unreachable.");
                     return result;
                 }
@@ -144,7 +144,7 @@ namespace Digger {
                 result.query_time_ms = timer.elapsed () * 1000;
                 result.status = QueryStatus.NETWORK_ERROR;
                 // SEC-009: Log full error, send sanitized message
-                critical ("Error executing query for %s: %s", domain, e.message);
+                warning ("Error executing query for %s: %s", domain, e.message);
                 query_failed ("DNS query failed. Please check your input and try again.");
                 return result;
             }

@@ -148,12 +148,18 @@ namespace Digger {
                 true
             );
 
-            bool saw_servfail = false;
+            bool saw_chain_servfail = false;
             if (dnskey_result != null) {
                 if (dnskey_result.status == QueryStatus.SERVFAIL) {
-                    saw_servfail = true;
+                    saw_chain_servfail = true;
                 } else if (dnskey_result.status == QueryStatus.SUCCESS) {
-                    result.has_dnskey = dnskey_result.answer_section.size > 0;
+                    foreach (var rec in dnskey_result.answer_section) {
+                        if (rec.record_type == RecordType.DNSKEY) {
+                            result.has_dnskey = true;
+                        } else if (rec.record_type == RecordType.RRSIG) {
+                            result.has_rrsig = true;
+                        }
+                    }
                     if (dnskey_result.dnssec_ad_flag) {
                         result.ad_flag_set = true;
                     }
@@ -175,9 +181,15 @@ namespace Digger {
 
             if (ds_result != null) {
                 if (ds_result.status == QueryStatus.SERVFAIL) {
-                    saw_servfail = true;
+                    saw_chain_servfail = true;
                 } else if (ds_result.status == QueryStatus.SUCCESS) {
-                    result.has_ds = ds_result.answer_section.size > 0;
+                    foreach (var rec in ds_result.answer_section) {
+                        if (rec.record_type == RecordType.DS) {
+                            result.has_ds = true;
+                        } else if (rec.record_type == RecordType.RRSIG) {
+                            result.has_rrsig = true;
+                        }
+                    }
                     if (ds_result.dnssec_ad_flag) {
                         result.ad_flag_set = true;
                     }
@@ -187,37 +199,40 @@ namespace Digger {
                 }
             }
 
-            var rrsig_result = yield dns_query.perform_query (
-                domain,
-                RecordType.RRSIG,
-                dns_server,
-                false,
-                false,
-                false,
-                true
-            );
+            if (!result.has_rrsig) {
+                var rrsig_result = yield dns_query.perform_query (
+                    domain,
+                    RecordType.RRSIG,
+                    dns_server,
+                    false,
+                    false,
+                    false,
+                    true
+                );
 
-            if (rrsig_result != null) {
-                if (rrsig_result.status == QueryStatus.SERVFAIL) {
-                    saw_servfail = true;
-                } else if (rrsig_result.status == QueryStatus.SUCCESS) {
-                    result.has_rrsig = rrsig_result.answer_section.size > 0;
+                if (rrsig_result != null && rrsig_result.status == QueryStatus.SUCCESS) {
+                    foreach (var rec in rrsig_result.answer_section) {
+                        if (rec.record_type == RecordType.RRSIG) {
+                            result.has_rrsig = true;
+                        }
+                    }
                     if (rrsig_result.dnssec_ad_flag) {
                         result.ad_flag_set = true;
                     }
-                    if (result.has_rrsig) {
-                        result.chain_of_trust.add (@"RRSIG records found for $domain");
-                    }
                 }
+            }
+
+            if (result.has_rrsig) {
+                result.chain_of_trust.add (@"RRSIG signatures found for $domain");
             }
 
             if (result.ad_flag_set) {
                 result.chain_of_trust.add ("Resolver set AD (Authenticated Data) flag");
             }
 
-            if (saw_servfail && (result.has_ds || result.has_dnskey || !result.ad_flag_set)) {
+            if (saw_chain_servfail) {
                 result.status = DnssecStatus.BOGUS;
-                result.chain_of_trust.add ("DNSSEC validation: BOGUS (resolver returned SERVFAIL during DNSSEC lookup)");
+                result.chain_of_trust.add ("DNSSEC validation: BOGUS (resolver returned SERVFAIL validating DNSKEY/DS)");
             } else if (result.ad_flag_set && (result.has_dnskey || result.has_ds || result.has_rrsig)) {
                 result.status = DnssecStatus.SECURE;
                 result.chain_of_trust.add ("DNSSEC validation: SECURE (authenticated by resolver)");
