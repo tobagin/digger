@@ -15,6 +15,24 @@ namespace Digger {
     [GtkTemplate (ui = "/io/github/tobagin/digger/comparison-dialog.ui")]
 #endif
     public class ComparisonDialog : Adw.Dialog {
+        private const string CUSTOM_SERVERS_KEY = "custom-comparison-servers";
+        private const string[] PRESET_SERVERS = {
+            "8.8.8.8",
+            "1.1.1.1",
+            "9.9.9.9",
+            "208.67.222.222"
+        };
+
+        private class CustomServerItem : Object {
+            public string address { get; construct; }
+            public Adw.ActionRow row { get; construct; }
+            public Gtk.Switch toggle_switch { get; construct; }
+
+            public CustomServerItem (string address, Adw.ActionRow row, Gtk.Switch toggle_switch) {
+                Object (address: address, row: row, toggle_switch: toggle_switch);
+            }
+        }
+
         // View stack and navigation
         [GtkChild] private unowned Adw.ViewStack view_stack;
         [GtkChild] private unowned Gtk.Button back_button;
@@ -29,6 +47,10 @@ namespace Digger {
         [GtkChild] private unowned Gtk.Switch quad9_switch;
         [GtkChild] private unowned Gtk.Switch opendns_switch;
         [GtkChild] private unowned Gtk.Switch system_switch;
+        [GtkChild] private unowned Adw.PreferencesGroup custom_servers_group;
+        [GtkChild] private unowned Adw.EntryRow custom_server_entry;
+        [GtkChild] private unowned Gtk.Button add_custom_server_button;
+        [GtkChild] private unowned Gtk.Label custom_server_error_label;
 
         // Results page widgets
         [GtkChild] private unowned Gtk.ProgressBar progress_bar;
@@ -36,13 +58,17 @@ namespace Digger {
         [GtkChild] private unowned Gtk.Label domain_label;
         [GtkChild] private unowned Adw.PreferencesGroup stats_group;
         [GtkChild] private unowned Adw.PreferencesGroup discrepancy_group;
-        [GtkChild] private unowned Gtk.Box results_container;
+        [GtkChild] private unowned Adw.PreferencesGroup results_group;
+        [GtkChild] private unowned Gtk.FlowBox results_container;
         [GtkChild] private unowned Gtk.Button export_button;
 
         private ComparisonManager comparison_manager;
         private AutocompleteDropdown autocomplete_dropdown;
         private QueryHistory? query_history;
         private ComparisonResult? current_comparison_result;
+        private GLib.Settings? settings;
+        private Gee.ArrayList<CustomServerItem> custom_servers;
+        private ulong progress_handler_id = 0;
 
         // Reusable rows - create once, update content
         private Adw.ActionRow fastest_row;
@@ -87,10 +113,14 @@ namespace Digger {
         }
 
         construct {
+            custom_servers = new Gee.ArrayList<CustomServerItem> ();
+            settings = try_get_settings ();
+
             // Initialize autocomplete dropdown with domain entry
             autocomplete_dropdown = new AutocompleteDropdown (domain_entry);
 
             setup_ui ();
+            load_custom_servers ();
             connect_signals ();
         }
 
@@ -99,6 +129,18 @@ namespace Digger {
             if (autocomplete_dropdown != null) {
                 autocomplete_dropdown.set_query_history (history);
             }
+        }
+
+        private GLib.Settings? try_get_settings () {
+            var source = GLib.SettingsSchemaSource.get_default ();
+            if (source == null) {
+                return null;
+            }
+            var schema = source.lookup (Config.APP_ID, true);
+            if (schema == null || !schema.has_key (CUSTOM_SERVERS_KEY)) {
+                return null;
+            }
+            return new GLib.Settings.full (schema, null, null);
         }
 
         private void setup_ui () {
@@ -113,13 +155,175 @@ namespace Digger {
             new_comparison_button.clicked.connect (go_to_config_page);
 
             domain_entry.changed.connect (validate_input);
+            domain_entry.activate.connect (() => {
+                if (compare_button.sensitive) {
+                    perform_comparison ();
+                }
+            });
+
             google_switch.notify["active"].connect (validate_input);
             cloudflare_switch.notify["active"].connect (validate_input);
             quad9_switch.notify["active"].connect (validate_input);
             opendns_switch.notify["active"].connect (validate_input);
             system_switch.notify["active"].connect (validate_input);
 
+            add_custom_server_button.clicked.connect (on_add_custom_server);
+            custom_server_entry.entry_activated.connect (on_add_custom_server);
+            custom_server_entry.changed.connect (() => {
+                clear_custom_server_error ();
+                add_custom_server_button.sensitive = custom_server_entry.text.strip ().length > 0;
+            });
+
+            this.closed.connect (() => {
+                disconnect_progress_handler ();
+            });
+
             validate_input ();
+        }
+
+        private void disconnect_progress_handler () {
+            if (progress_handler_id != 0 && comparison_manager != null) {
+                SignalHandler.disconnect (comparison_manager, progress_handler_id);
+                progress_handler_id = 0;
+            }
+        }
+
+        private Gee.ArrayList<string> get_preset_servers_list () {
+            var list = new Gee.ArrayList<string> ();
+            foreach (var preset in PRESET_SERVERS) {
+                list.add (preset);
+            }
+            return list;
+        }
+
+        private void load_custom_servers () {
+            if (settings == null) {
+                return;
+            }
+
+            string[] saved = settings.get_strv (CUSTOM_SERVERS_KEY);
+            var preset_list = get_preset_servers_list ();
+            var loaded = new Gee.ArrayList<string> ();
+
+            foreach (var raw_server in saved) {
+                string server = raw_server.strip ();
+                if (!ValidationUtils.validate_dns_server (server)) {
+                    continue;
+                }
+                if (ComparisonManager.is_duplicate_server (server, preset_list) ||
+                    ComparisonManager.is_duplicate_server (server, loaded)) {
+                    continue;
+                }
+                loaded.add (server);
+                add_custom_server_row (server, true, false);
+            }
+        }
+
+        private void save_custom_servers () {
+            if (settings == null) {
+                return;
+            }
+
+            string[] servers = new string[custom_servers.size];
+            for (int i = 0; i < custom_servers.size; i++) {
+                servers[i] = custom_servers[i].address;
+            }
+            settings.set_strv (CUSTOM_SERVERS_KEY, servers);
+        }
+
+        private void on_add_custom_server () {
+            string candidate = custom_server_entry.text.strip ();
+            if (candidate.length == 0) {
+                return;
+            }
+
+            if (!ValidationUtils.validate_dns_server (candidate)) {
+                show_custom_server_error ("Invalid DNS server address. Enter an IPv4 address, IPv6 address, or hostname.");
+                return;
+            }
+
+            var preset_list = get_preset_servers_list ();
+            if (ComparisonManager.is_duplicate_server (candidate, preset_list)) {
+                show_custom_server_error ("This server is already in the preset list above.");
+                return;
+            }
+
+            var existing_custom = new Gee.ArrayList<string> ();
+            foreach (var item in custom_servers) {
+                existing_custom.add (item.address);
+            }
+            if (ComparisonManager.is_duplicate_server (candidate, existing_custom)) {
+                show_custom_server_error ("This custom DNS server has already been added.");
+                return;
+            }
+
+            clear_custom_server_error ();
+            add_custom_server_row (candidate, true, true);
+            custom_server_entry.text = "";
+            validate_input ();
+        }
+
+        private void add_custom_server_row (string server, bool active, bool persist) {
+            var row = new Adw.ActionRow () {
+                title = server,
+                subtitle = get_custom_server_subtitle (server),
+                use_markup = false
+            };
+
+            var toggle_switch = new Gtk.Switch () {
+                active = active,
+                valign = Gtk.Align.CENTER
+            };
+            toggle_switch.notify["active"].connect (validate_input);
+
+            var remove_button = new Gtk.Button.from_icon_name ("user-trash-symbolic") {
+                valign = Gtk.Align.CENTER,
+                tooltip_text = "Remove custom server"
+            };
+            remove_button.add_css_class ("flat");
+
+            var item = new CustomServerItem (server, row, toggle_switch);
+
+            remove_button.clicked.connect (() => {
+                remove_custom_server (item);
+            });
+
+            row.add_suffix (toggle_switch);
+            row.add_suffix (remove_button);
+
+            custom_servers.add (item);
+            custom_servers_group.add (row);
+
+            if (persist) {
+                save_custom_servers ();
+            }
+        }
+
+        private void remove_custom_server (CustomServerItem item) {
+            custom_servers_group.remove (item.row);
+            custom_servers.remove (item);
+            save_custom_servers ();
+            validate_input ();
+        }
+
+        private string get_custom_server_subtitle (string server) {
+            if (ValidationUtils.is_valid_ipv4 (server)) {
+                return "Custom IPv4 resolver";
+            } else if (ValidationUtils.is_valid_ipv6 (server)) {
+                return "Custom IPv6 resolver";
+            }
+            return "Custom hostname resolver";
+        }
+
+        private void show_custom_server_error (string message) {
+            custom_server_error_label.label = message;
+            custom_server_error_label.visible = true;
+            custom_server_entry.add_css_class ("error");
+        }
+
+        private void clear_custom_server_error () {
+            custom_server_error_label.visible = false;
+            custom_server_entry.remove_css_class ("error");
         }
 
         private void validate_input () {
@@ -131,6 +335,12 @@ namespace Digger {
             if (quad9_switch.active) server_count++;
             if (opendns_switch.active) server_count++;
             if (system_switch.active) server_count++;
+
+            foreach (var item in custom_servers) {
+                if (item.toggle_switch.active) {
+                    server_count++;
+                }
+            }
 
             compare_button.sensitive = domain.length > 0 && server_count >= 2;
         }
@@ -159,6 +369,12 @@ namespace Digger {
             if (opendns_switch.active) servers.add ("208.67.222.222");
             if (system_switch.active) servers.add ("");
 
+            foreach (var item in custom_servers) {
+                if (item.toggle_switch.active) {
+                    servers.add (item.address);
+                }
+            }
+
             if (servers.size < 2) return;
 
             // IMPORTANT: Clear old results BEFORE switching pages!
@@ -168,8 +384,16 @@ namespace Digger {
             go_to_results_page ();
             results_box.visible = false;
             progress_bar.visible = true;
+            progress_bar.text = @"Comparing $(servers.size) servers…";
             progress_bar.pulse ();
             compare_button.sensitive = false;
+
+            disconnect_progress_handler ();
+            progress_handler_id = comparison_manager.comparison_progress.connect ((completed, total) => {
+                if (progress_bar.visible && total > 0) {
+                    progress_bar.text = @"Queried $completed of $total servers…";
+                }
+            });
 
             Timeout.add (100, () => {
                 if (progress_bar.visible) {
@@ -181,18 +405,15 @@ namespace Digger {
 
             comparison_manager.set_servers (servers);
             comparison_manager.compare_servers.begin (domain, record_type, false, false, false, (obj, res) => {
-                try {
-                    var result = comparison_manager.compare_servers.end (res);
-                    if (result != null) {
-                        display_results (result);
-                    }
-                } catch (Error e) {
-                    warning ("Comparison error: %s", e.message);
+                disconnect_progress_handler ();
+                var result = comparison_manager.compare_servers.end (res);
+                if (result != null) {
+                    display_results (result);
                 }
 
                 progress_bar.visible = false;
                 results_box.visible = true;
-                compare_button.sensitive = true;
+                validate_input ();
             });
         }
 
@@ -230,7 +451,7 @@ namespace Digger {
             }
 
             // Update average row content
-            avg_row.subtitle = @"$((int)avg_time)ms";
+            avg_row.subtitle = fastest != null ? @"$((int)avg_time)ms" : "N/A";
 
             // Add rows to stats_group only once
             if (!stats_rows_added) {
@@ -240,68 +461,175 @@ namespace Digger {
                 stats_rows_added = true;
             }
 
+            bool has_discrepancies = result.has_discrepancies ();
+            bool has_status_discrepancies = result.has_status_discrepancies ();
+
             // Show/hide discrepancy row based on results
-            if (result.has_discrepancies ()) {
+            if (has_discrepancies) {
+                discrepancy_row.subtitle = result.get_discrepancy_summary ();
                 if (!discrepancy_row_added) {
                     discrepancy_group.add (discrepancy_row);
                     discrepancy_row_added = true;
                 }
                 discrepancy_group.visible = true;
+                results_group.description = "Differing records and response statuses are highlighted below";
             } else {
                 discrepancy_group.visible = false;
+                results_group.description = "All compared resolvers returned consistent results";
             }
+
+            var common_keys = result.get_common_record_keys ();
 
             foreach (var server_result in result.server_results) {
                 var server_name = get_server_display_name (server_result.dns_server);
                 var server_group = new Adw.PreferencesGroup () {
                     title = server_name,
-                    margin_start = 6,
-                    margin_end = 6
+                    hexpand = true,
+                    valign = Gtk.Align.START
                 };
+                server_group.header_suffix = create_status_badge (server_result.status);
 
                 if (server_result.status == QueryStatus.SUCCESS) {
                     var time_row = new Adw.ActionRow () {
                         title = "Query Time",
-                        subtitle = @"$((int)server_result.query_time_ms)ms"
+                        subtitle = @"$((int)server_result.query_time_ms)ms",
+                        use_markup = false
                     };
                     var time_icon = new Gtk.Image.from_icon_name (Config.APP_ID + "-query-time-symbolic");
                     time_row.add_prefix (time_icon);
                     server_group.add (time_row);
 
+                    int answer_count = server_result.answer_section.size;
+                    string count_subtitle = answer_count == 0
+                        ? "No answers (NODATA)"
+                        : @"$(answer_count) $(answer_count == 1 ? "answer" : "answers")";
+
                     var count_row = new Adw.ActionRow () {
                         title = "Records Found",
-                        subtitle = @"$(server_result.answer_section.size) answers"
+                        subtitle = count_subtitle,
+                        use_markup = false
                     };
-                    // TODO: Create custom icon io.github.tobagin.digger-records-found-symbolic.svg
                     var count_icon = new Gtk.Image.from_icon_name ("folder-documents-symbolic");
                     count_row.add_prefix (count_icon);
+                    if (answer_count == 0 && has_discrepancies) {
+                        count_row.add_css_class ("warning");
+                        count_row.add_suffix (create_diff_badge ("No answers returned while other resolvers differed"));
+                    }
                     server_group.add (count_row);
 
                     foreach (var record in server_result.answer_section) {
                         var record_row = new Adw.ActionRow () {
                             title = record.name,
-                            subtitle = record.value
+                            subtitle = record.get_display_value (),
+                            subtitle_selectable = true,
+                            use_markup = false
                         };
 
-                        // Use icon instead of text label for record type
                         string icon_name = get_record_type_icon (record.record_type);
                         var type_icon = new Gtk.Image.from_icon_name (icon_name);
                         type_icon.tooltip_text = record.record_type.to_string ();
                         record_row.add_prefix (type_icon);
 
+                        if (has_discrepancies && !common_keys.contains (ComparisonResult.get_record_key (record))) {
+                            record_row.add_css_class ("warning");
+                            record_row.add_suffix (create_diff_badge ("Not returned by all compared resolvers"));
+                        }
+
                         server_group.add (record_row);
                     }
                 } else {
                     var error_row = new Adw.ActionRow () {
-                        title = "Query Failed",
-                        subtitle = server_result.status.to_string ()
+                        title = get_short_status_label (server_result.status),
+                        subtitle = server_result.status.to_string (),
+                        use_markup = false
                     };
-                    var icon = new Gtk.Image.from_icon_name ("dialog-error-symbolic");
+                    bool is_timeout = server_result.status == QueryStatus.TIMEOUT;
+                    var icon = new Gtk.Image.from_icon_name (is_timeout ? "dialog-warning-symbolic" : "dialog-error-symbolic");
+                    icon.add_css_class (is_timeout ? "warning" : "error");
                     error_row.add_prefix (icon);
+                    error_row.add_css_class (is_timeout ? "warning" : "error");
+
+                    if (has_status_discrepancies) {
+                        error_row.add_suffix (create_diff_badge ("Response status differs from other compared resolvers"));
+                    }
                     server_group.add (error_row);
+
+                    if (server_result.query_time_ms > 0) {
+                        var time_row = new Adw.ActionRow () {
+                            title = "Query Time",
+                            subtitle = @"$((int)server_result.query_time_ms)ms",
+                            use_markup = false
+                        };
+                        var time_icon = new Gtk.Image.from_icon_name (Config.APP_ID + "-query-time-symbolic");
+                        time_row.add_prefix (time_icon);
+                        server_group.add (time_row);
+                    }
                 }
 
-                results_container.append (server_group);
+                var flow_child = new Gtk.FlowBoxChild () {
+                    child = server_group,
+                    focusable = false,
+                    valign = Gtk.Align.START
+                };
+                results_container.append (flow_child);
+            }
+        }
+
+        private Gtk.Widget create_status_badge (QueryStatus status) {
+            var badge = new Gtk.Label (get_short_status_label (status)) {
+                valign = Gtk.Align.CENTER,
+                tooltip_text = status.to_string ()
+            };
+            badge.add_css_class ("caption");
+            badge.add_css_class ("heading");
+
+            switch (status) {
+                case QueryStatus.SUCCESS:
+                    badge.add_css_class ("success");
+                    break;
+                case QueryStatus.TIMEOUT:
+                    badge.add_css_class ("warning");
+                    break;
+                default:
+                    badge.add_css_class ("error");
+                    break;
+            }
+
+            return badge;
+        }
+
+        private Gtk.Widget create_diff_badge (string tooltip) {
+            var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4) {
+                valign = Gtk.Align.CENTER,
+                tooltip_text = tooltip
+            };
+
+            var icon = new Gtk.Image.from_icon_name ("dialog-warning-symbolic") {
+                pixel_size = 14
+            };
+            icon.add_css_class ("warning");
+            box.append (icon);
+
+            var label = new Gtk.Label ("Differs");
+            label.add_css_class ("caption");
+            label.add_css_class ("heading");
+            label.add_css_class ("warning");
+            box.append (label);
+
+            return box;
+        }
+
+        private string get_short_status_label (QueryStatus status) {
+            switch (status) {
+                case QueryStatus.SUCCESS: return "SUCCESS";
+                case QueryStatus.NXDOMAIN: return "NXDOMAIN";
+                case QueryStatus.SERVFAIL: return "SERVFAIL";
+                case QueryStatus.REFUSED: return "REFUSED";
+                case QueryStatus.TIMEOUT: return "TIMEOUT";
+                case QueryStatus.NETWORK_ERROR: return "NETWORK ERROR";
+                case QueryStatus.INVALID_DOMAIN: return "INVALID";
+                case QueryStatus.NO_DIG_COMMAND: return "NO DIG";
+                default: return "ERROR";
             }
         }
 
@@ -309,16 +637,24 @@ namespace Digger {
             // Stats rows are reusable - no need to remove, just update content
             // Discrepancy row is reusable - just hide the group
             discrepancy_group.visible = false;
+            results_group.description = "";
 
-            // Only clear the server results (PreferencesGroups in results_container)
+            // Only clear the server results (FlowBoxChildren in results_container)
             UiUtils.clear_children (results_container);
         }
 
         private string get_server_display_name (string dns_server) {
-            if (dns_server == null || dns_server.strip () == "") {
-                return "System Default (localhost)";
+            if (dns_server == null || dns_server.strip () == "" || dns_server.strip ().down () == "system default") {
+                return "System Default";
             }
-            return dns_server;
+            string trimmed = dns_server.strip ();
+            switch (trimmed) {
+                case "8.8.8.8": return "Google DNS (8.8.8.8)";
+                case "1.1.1.1": return "Cloudflare DNS (1.1.1.1)";
+                case "9.9.9.9": return "Quad9 DNS (9.9.9.9)";
+                case "208.67.222.222": return "OpenDNS (208.67.222.222)";
+                default: return trimmed;
+            }
         }
 
         private string get_record_type_icon (RecordType record_type) {

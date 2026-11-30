@@ -2,13 +2,17 @@ using Gtk 4.0;
 using Adw 1;
 
 template $DiggerComparisonDialog : Adw.Dialog {
+  width-request: 360;
+  height-request: 400;
   content-width: 900;
   content-height: 700;
 
   Adw.Breakpoint {
-    condition ("max-width: 768sp")
+    condition ("max-width: 720sp")
     setters {
       back_button.height-request: 44;
+      results_container.min-children-per-line: 1;
+      results_container.max-children-per-line: 1;
     }
   }
 
@@ -134,6 +138,31 @@ template $DiggerComparisonDialog : Adw.Dialog {
                   }
                 }
               }
+
+              Adw.PreferencesGroup custom_servers_group {
+                title: "Custom DNS Servers";
+                description: "Add any IPv4, IPv6, or hostname resolver (e.g., 10.0.0.53 or 100.100.100.100)";
+
+                Adw.EntryRow custom_server_entry {
+                  title: "Server IP or Hostname";
+
+                  [suffix]
+                  Button add_custom_server_button {
+                    label: "Add";
+                    valign: center;
+                    sensitive: false;
+                  }
+                }
+              }
+
+              Label custom_server_error_label {
+                visible: false;
+                halign: start;
+                wrap: true;
+                margin-start: 12;
+                margin-end: 12;
+                styles ["caption", "error"]
+              }
             }
           };
         };
@@ -230,11 +259,16 @@ template $DiggerComparisonDialog : Adw.Dialog {
                   Adw.PreferencesGroup results_group {
                     title: "Server Results";
 
-                    Box results_container {
-                      orientation: vertical;
-                      spacing: 12;
+                    FlowBox results_container {
+                      selection-mode: none;
+                      homogeneous: true;
+                      min-children-per-line: 2;
+                      max-children-per-line: 2;
+                      column-spacing: 12;
+                      row-spacing: 12;
                       margin-top: 12;
                       margin-bottom: 12;
+                      valign: start;
                     }
                   }
                 }

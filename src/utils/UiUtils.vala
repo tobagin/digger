@@ -19,7 +19,7 @@ namespace Digger.UiUtils {
     }
 
     /**
-     * Remove all children from a Gtk.Box or Gtk.ListBox container
+     * Remove all children from a Gtk.Box, Gtk.ListBox, or Gtk.FlowBox container
      */
     public void clear_children (Gtk.Widget parent) {
         var child = parent.get_first_child ();
@@ -27,6 +27,8 @@ namespace Digger.UiUtils {
             var next = child.get_next_sibling ();
             if (parent is Gtk.ListBox) {
                 ((Gtk.ListBox) parent).remove (child);
+            } else if (parent is Gtk.FlowBox) {
+                ((Gtk.FlowBox) parent).remove (child);
             } else if (parent is Gtk.Box) {
                 ((Gtk.Box) parent).remove (child);
             } else {

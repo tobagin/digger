@@ -26,12 +26,36 @@ namespace Digger {
             server_results.add (result);
         }
 
+        public static string get_record_key (DnsRecord record) {
+            return @"$(record.record_type.to_string ()):$(record.get_display_value ())";
+        }
+
+        public bool has_status_discrepancies () {
+            if (server_results.size < 2) {
+                return false;
+            }
+
+            QueryStatus first_status = server_results[0].status;
+            for (int i = 1; i < server_results.size; i++) {
+                if (server_results[i].status != first_status) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public bool has_discrepancies () {
             if (server_results.size < 2) {
                 return false;
             }
 
-            // First check: different number of records
+            // First check: different query statuses (e.g. SUCCESS with 0 answers vs NXDOMAIN or TIMEOUT)
+            if (has_status_discrepancies ()) {
+                return true;
+            }
+
+            // Second check: different number of records
             int first_count = server_results[0].answer_section.size;
             foreach (var result in server_results) {
                 if (result.answer_section.size != first_count) {
@@ -39,18 +63,18 @@ namespace Digger {
                 }
             }
 
-            // Second check: compare sets of values (order-independent)
-            // Create a set of "record_type:value" strings for the first server
+            // Third check: compare sets of values (order-independent)
             var first_set = new Gee.HashSet<string> ();
             foreach (var record in server_results[0].answer_section) {
-                first_set.add (@"$(record.record_type):$(record.value)");
+                first_set.add (get_record_key (record));
             }
 
             // Compare each other server's set with the first
-            foreach (var result in server_results) {
+            for (int i = 1; i < server_results.size; i++) {
+                var result = server_results[i];
                 var result_set = new Gee.HashSet<string> ();
                 foreach (var record in result.answer_section) {
-                    result_set.add (@"$(record.record_type):$(record.value)");
+                    result_set.add (get_record_key (record));
                 }
 
                 // Check if sets are equal (same records, regardless of order)
@@ -66,6 +90,76 @@ namespace Digger {
             }
 
             return false;
+        }
+
+        public Gee.HashSet<string> get_common_record_keys () {
+            var common = new Gee.HashSet<string> ();
+            if (server_results.size == 0) {
+                return common;
+            }
+
+            if (server_results[0].status != QueryStatus.SUCCESS) {
+                return common;
+            }
+
+            foreach (var record in server_results[0].answer_section) {
+                common.add (get_record_key (record));
+            }
+
+            for (int i = 1; i < server_results.size; i++) {
+                var result = server_results[i];
+                if (result.status != QueryStatus.SUCCESS) {
+                    common.clear ();
+                    return common;
+                }
+
+                var result_keys = new Gee.HashSet<string> ();
+                foreach (var record in result.answer_section) {
+                    result_keys.add (get_record_key (record));
+                }
+
+                var to_remove = new Gee.ArrayList<string> ();
+                foreach (var key in common) {
+                    if (!result_keys.contains (key)) {
+                        to_remove.add (key);
+                    }
+                }
+                foreach (var key in to_remove) {
+                    common.remove (key);
+                }
+            }
+
+            return common;
+        }
+
+        public bool is_record_shared (DnsRecord record) {
+            if (server_results.size < 2) {
+                return true;
+            }
+            return get_common_record_keys ().contains (get_record_key (record));
+        }
+
+        public string get_discrepancy_summary () {
+            if (!has_discrepancies ()) {
+                return "All compared DNS servers returned consistent results";
+            }
+
+            bool status_diff = has_status_discrepancies ();
+            bool has_any_answers = false;
+            foreach (var result in server_results) {
+                if (result.answer_section.size > 0) {
+                    has_any_answers = true;
+                    break;
+                }
+            }
+
+            if (status_diff && has_any_answers) {
+                return "Resolvers returned different statuses and answers (possible split-DNS)";
+            } else if (status_diff) {
+                return "Resolvers returned different response statuses (e.g., NOERROR vs NXDOMAIN or failure)";
+            } else {
+                return "Resolvers returned different DNS records (possible split-DNS, GeoDNS, or propagation delay)";
+            }
         }
 
         public QueryResult? get_fastest_result () {
@@ -92,7 +186,7 @@ namespace Digger {
             }
 
             QueryResult? slowest = null;
-            double slowest_time = 0;
+            double slowest_time = -1;
 
             foreach (var result in server_results) {
                 if (result.status == QueryStatus.SUCCESS && result.query_time_ms > slowest_time) {
@@ -125,7 +219,7 @@ namespace Digger {
 
     public class ComparisonManager : Object {
         private static ComparisonManager? instance = null;
-        private DnsQuery dns_query;
+        private DnsQuery? dns_query = null;
         private Gee.ArrayList<string> dns_servers;
 
         public signal void comparison_progress (uint completed, uint total);
@@ -133,7 +227,6 @@ namespace Digger {
         public signal void comparison_error (string error_message);
 
         private ComparisonManager () {
-            dns_query = new DnsQuery ();
             dns_servers = new Gee.ArrayList<string> ();
         }
 
@@ -144,9 +237,45 @@ namespace Digger {
             return instance;
         }
 
+        public static string normalize_server (string server) {
+            if (server == null) {
+                return "";
+            }
+            string trimmed = server.strip ();
+            if (trimmed.length == 0) {
+                return "";
+            }
+
+            var addr = new GLib.InetAddress.from_string (trimmed);
+            if (addr != null) {
+                return addr.to_string ().down ();
+            }
+
+            if (trimmed.has_suffix (".")) {
+                trimmed = trimmed.substring (0, trimmed.length - 1);
+            }
+            return trimmed.down ();
+        }
+
+        public static bool is_duplicate_server (string candidate, Gee.List<string> existing_servers) {
+            string normalized_candidate = normalize_server (candidate);
+            foreach (var existing in existing_servers) {
+                if (normalize_server (existing) == normalized_candidate) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public void set_servers (Gee.ArrayList<string> servers) {
             dns_servers.clear ();
             dns_servers.add_all (servers);
+        }
+
+        public Gee.ArrayList<string> get_servers () {
+            var copy = new Gee.ArrayList<string> ();
+            copy.add_all (dns_servers);
+            return copy;
         }
 
         public async ComparisonResult? compare_servers (string domain, RecordType record_type,
@@ -156,6 +285,10 @@ namespace Digger {
             if (dns_servers.size == 0) {
                 comparison_error ("No DNS servers configured for comparison");
                 return null;
+            }
+
+            if (dns_query == null) {
+                dns_query = new DnsQuery ();
             }
 
             var comparison = new ComparisonResult (domain, record_type);

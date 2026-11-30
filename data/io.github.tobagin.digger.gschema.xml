@@ -116,5 +116,10 @@
       <summary>Threat intel cache TTL in seconds</summary>
       <description>How long to cache threat intelligence results before fetching fresh data (default: 1 hour)</description>
     </key>
+    <key name="custom-comparison-servers" type="as">
+      <default>[]</default>
+      <summary>Custom DNS comparison servers</summary>
+      <description>List of user-added custom DNS server addresses saved for server comparisons</description>
+    </key>
   </schema>
 </schemalist>

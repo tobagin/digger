@@ -62,3 +62,19 @@ ipv6_test_exe = executable('test-ipv6',
 )
 
 test('ipv6', ipv6_test_exe)
+
+comparison_test_exe = executable('test-comparison',
+  'test-comparison.vala',
+  project_root / 'src/managers/ComparisonManager.vala',
+  project_root / 'src/models/DnsRecord.vala',
+  project_root / 'src/services/DnsQuery.vala',
+  project_root / 'src/utils/ValidationUtils.vala',
+  project_root / 'src/utils/Constants.vala',
+  config_vala,
+  dependencies: [
+    gio_dep,
+    gee_dep,
+  ],
+)
+
+test('comparison', comparison_test_exe)
