@@ -78,27 +78,107 @@ namespace Digger.ValidationUtils {
     }
 
     /**
+     * Parses a DNS server endpoint into host and optional port (0 if omitted).
+     * Accepts:
+     * - IPv4 (`10.0.0.53`, `10.0.0.53:5353`, `10.0.0.53#5353`)
+     * - IPv6 (`::1`, `2001:4860:4860::8888`, `[::1]:5353`, `[2001:4860:4860::8888]#5353`)
+     * - Hostname (`dns.corp.local`, `dns.corp.local:5353`, `dns.corp.local#5353`)
+     *
+     * @param input The raw server input
+     * @param host Output validated host (without brackets or port)
+     * @param port Output port (1-65535), or 0 if no port was specified
+     * @return true if valid DNS server endpoint, false otherwise
+     */
+    public bool parse_dns_server_endpoint (string input, out string host, out int port) {
+        host = "";
+        port = 0;
+
+        if (input == null) {
+            return false;
+        }
+
+        string trimmed = input.strip ();
+        if (trimmed.length == 0) {
+            return false;
+        }
+
+        string candidate_host = trimmed;
+        string? port_str = null;
+
+        if (trimmed.has_prefix ("[")) {
+            int close_idx = trimmed.index_of ("]");
+            if (close_idx <= 1) {
+                return false;
+            }
+            candidate_host = trimmed.substring (1, close_idx - 1);
+            string rest = trimmed.substring (close_idx + 1);
+            if (rest.length > 0) {
+                if ((rest.has_prefix (":") || rest.has_prefix ("#")) && rest.length > 1) {
+                    port_str = rest.substring (1);
+                } else {
+                    return false;
+                }
+            }
+            if (!is_valid_ipv6 (candidate_host)) {
+                return false;
+            }
+        } else if (is_valid_ipv6 (trimmed)) {
+            candidate_host = trimmed;
+        } else {
+            int hash_idx = trimmed.last_index_of ("#");
+            int colon_idx = trimmed.last_index_of (":");
+            int sep_idx = -1;
+            if (hash_idx > 0 && colon_idx < 0) {
+                sep_idx = hash_idx;
+            } else if (colon_idx > 0 && trimmed.index_of (":") == colon_idx && hash_idx < 0) {
+                sep_idx = colon_idx;
+            } else if (hash_idx > 0 && is_valid_ipv6 (trimmed.substring (0, hash_idx))) {
+                sep_idx = hash_idx;
+            }
+
+            if (sep_idx > 0) {
+                candidate_host = trimmed.substring (0, sep_idx);
+                port_str = trimmed.substring (sep_idx + 1);
+            }
+
+            if (!is_valid_ipv4 (candidate_host) &&
+                !is_valid_ipv6 (candidate_host) &&
+                !is_valid_hostname (candidate_host)) {
+                return false;
+            }
+        }
+
+        if (port_str != null) {
+            if (port_str.length == 0 || port_str.length > 5) {
+                return false;
+            }
+            for (int i = 0; i < port_str.length; i++) {
+                if (!port_str[i].isdigit ()) {
+                    return false;
+                }
+            }
+            int parsed_port = int.parse (port_str);
+            if (parsed_port < 1 || parsed_port > 65535) {
+                return false;
+            }
+            port = parsed_port;
+        }
+
+        host = candidate_host;
+        return true;
+    }
+
+    /**
      * Validates if a string is a valid DNS server address
-     * Accepts IPv4, IPv6, or hostname
+     * Accepts IPv4, IPv6, or hostname, with an optional :port or #port suffix
      *
      * @param server The DNS server address to validate
      * @return true if valid DNS server address, false otherwise
      */
     public bool validate_dns_server (string server) {
-        if (server == null || server.length == 0) {
-            return false;
-        }
-
-        string trimmed = server.strip ();
-
-        if (trimmed.length == 0) {
-            return false;
-        }
-
-        // Check if it's a valid IPv4, IPv6, or hostname
-        return is_valid_ipv4 (trimmed) ||
-               is_valid_ipv6 (trimmed) ||
-               is_valid_hostname (trimmed);
+        string host;
+        int port;
+        return parse_dns_server_endpoint (server, out host, out port);
     }
 
     /**
@@ -202,6 +282,10 @@ namespace Digger.ValidationUtils {
         if (bytes == null || bytes.get_size () == 0) {
             return "";
         }
-        return ((string) bytes.get_data ()).ndup (bytes.get_size ());
+        size_t size = bytes.get_size ();
+        var buf = new uint8[size + 1];
+        Memory.copy (buf, bytes.get_data (), size);
+        buf[size] = 0;
+        return (string) (owned) buf;
     }
 }

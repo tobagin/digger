@@ -69,6 +69,7 @@ namespace Digger {
         private GLib.Settings? settings;
         private Gee.ArrayList<CustomServerItem> custom_servers;
         private ulong progress_handler_id = 0;
+        private Cancellable? comparison_cancellable = null;
 
         // Reusable rows - create once, update content
         private Adw.ActionRow fastest_row;
@@ -175,6 +176,10 @@ namespace Digger {
             });
 
             this.closed.connect (() => {
+                if (comparison_cancellable != null) {
+                    comparison_cancellable.cancel ();
+                    comparison_cancellable = null;
+                }
                 disconnect_progress_handler ();
             });
 
@@ -346,10 +351,16 @@ namespace Digger {
         }
 
         private void go_to_config_page () {
+            if (comparison_cancellable != null) {
+                comparison_cancellable.cancel ();
+                comparison_cancellable = null;
+            }
+            disconnect_progress_handler ();
             view_stack.visible_child_name = "config";
             clear_results_display ();
             results_box.visible = false;
             progress_bar.visible = false;
+            validate_input ();
         }
 
         private void go_to_results_page () {
@@ -403,10 +414,19 @@ namespace Digger {
                 return false;
             });
 
+            if (comparison_cancellable != null) {
+                comparison_cancellable.cancel ();
+            }
+            comparison_cancellable = new Cancellable ();
+            var active_cancellable = comparison_cancellable;
+
             comparison_manager.set_servers (servers);
-            comparison_manager.compare_servers.begin (domain, record_type, false, false, false, (obj, res) => {
+            comparison_manager.compare_servers.begin (domain, record_type, false, false, false, active_cancellable, (obj, res) => {
                 disconnect_progress_handler ();
                 var result = comparison_manager.compare_servers.end (res);
+                if (active_cancellable.is_cancelled ()) {
+                    return;
+                }
                 if (result != null) {
                     display_results (result);
                 }

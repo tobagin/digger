@@ -26,7 +26,8 @@ namespace Digger {
                                                 bool reverse_lookup = false,
                                                 bool trace_path = false,
                                                 bool short_output = false,
-                                                bool request_dnssec = false) {
+                                                bool request_dnssec = false,
+                                                Cancellable? cancellable = null) {
             
             // Reverse lookups must be validated as an IP address; otherwise a
             // value like "-f/etc/passwd" would reach dig's argv as a flag.
@@ -39,6 +40,20 @@ namespace Digger {
                 result.query_type = record_type;
                 result.status = QueryStatus.INVALID_DOMAIN;
                 query_failed (reverse_lookup ? "Invalid IP address format" : "Invalid domain format");
+                return result;
+            }
+
+            // Validate custom DNS server if provided so flag-like or malformed values never reach dig
+            string? sanitized_server = (dns_server != null && dns_server.strip ().length > 0)
+                ? dns_server.strip ()
+                : null;
+            if (sanitized_server != null && !ValidationUtils.validate_dns_server (sanitized_server)) {
+                var result = new QueryResult ();
+                result.domain = domain;
+                result.query_type = record_type;
+                result.dns_server = sanitized_server;
+                result.status = QueryStatus.NETWORK_ERROR;
+                query_failed ("Invalid DNS server address");
                 return result;
             }
 
@@ -55,7 +70,7 @@ namespace Digger {
             var result = new QueryResult ();
             result.domain = domain;
             result.query_type = record_type;
-            result.dns_server = dns_server ?? "System default";
+            result.dns_server = sanitized_server ?? "System default";
             result.reverse_lookup = reverse_lookup;
             result.trace_path = trace_path;
             result.short_output = short_output;
@@ -77,7 +92,7 @@ namespace Digger {
                 }
 
                 var timeout_seconds = (settings != null) ? settings.get_int ("query-timeout") : 10;
-                string[] command_args = build_dig_command (domain_for_command, record_type, dns_server,
+                string[] command_args = build_dig_command (domain_for_command, record_type, sanitized_server,
                                                          reverse_lookup, trace_path, short_output, request_dnssec,
                                                          timeout_seconds);
                 
@@ -85,7 +100,7 @@ namespace Digger {
                 string standard_error;
                 int exit_status;
 
-                bool success = yield run_command_async (command_args, out standard_output, 
+                bool success = yield run_command_async (command_args, cancellable, out standard_output, 
                                                       out standard_error, out exit_status);
 
                 timer.stop ();
@@ -116,6 +131,9 @@ namespace Digger {
                 query_completed (result);
                 return result;
 
+            } catch (IOError.CANCELLED e) {
+                timer.stop ();
+                return null;
             } catch (Error e) {
                 timer.stop ();
                 result.query_time_ms = timer.elapsed () * 1000;
@@ -135,9 +153,19 @@ namespace Digger {
             string[] args = {};
             args += DIG_COMMAND;
 
-            // Add DNS server if specified
-            if (dns_server != null && dns_server.length > 0) {
-                args += @"@$dns_server";
+            // Add DNS server (and optional port) if specified
+            if (dns_server != null && dns_server.strip ().length > 0) {
+                string server_host;
+                int server_port;
+                if (ValidationUtils.parse_dns_server_endpoint (dns_server, out server_host, out server_port)) {
+                    args += @"@$server_host";
+                    if (server_port > 0) {
+                        args += "-p";
+                        args += server_port.to_string ();
+                    }
+                } else {
+                    args += @"@$(dns_server.strip ())";
+                }
             }
 
             // Add domain
@@ -171,20 +199,37 @@ namespace Digger {
             return args;
         }
 
-        private async bool run_command_async (string[] command_args, out string standard_output,
+        private async bool run_command_async (string[] command_args, Cancellable? cancellable,
+                                            out string standard_output,
                                             out string standard_error, out int exit_status) throws Error {
+            standard_output = "";
+            standard_error = "";
+            exit_status = -1;
+
             Subprocess process = new Subprocess.newv (command_args, SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
 
-            Bytes stdout_bytes, stderr_bytes;
-            yield process.communicate_async (null, null, out stdout_bytes, out stderr_bytes);
-            standard_output = ValidationUtils.bytes_to_string (stdout_bytes);
-            standard_error = ValidationUtils.bytes_to_string (stderr_bytes);
-            exit_status = process.get_exit_status ();
+            ulong cancel_id = 0;
+            if (cancellable != null) {
+                cancel_id = cancellable.connect (() => {
+                    process.force_exit ();
+                });
+            }
 
-            return true;
+            try {
+                Bytes stdout_bytes, stderr_bytes;
+                yield process.communicate_async (null, cancellable, out stdout_bytes, out stderr_bytes);
+                standard_output = ValidationUtils.bytes_to_string (stdout_bytes);
+                standard_error = ValidationUtils.bytes_to_string (stderr_bytes);
+                exit_status = process.get_exit_status ();
+                return true;
+            } finally {
+                if (cancellable != null && cancel_id != 0) {
+                    cancellable.disconnect (cancel_id);
+                }
+            }
         }
 
-        private void parse_dig_output (string output, QueryResult result) {
+        internal static void parse_dig_output (string output, QueryResult result) {
             result.status = QueryStatus.SUCCESS;
             
             if (result.short_output) {
@@ -208,6 +253,18 @@ namespace Digger {
                 // Parse header status (e.g., "status: NXDOMAIN")
                 if (trimmed_line.has_prefix (";;") && trimmed_line.contains ("->>HEADER<<-")) {
                     parse_header_status (trimmed_line, result);
+                    continue;
+                }
+
+                // Parse DNS response flags (e.g., ";; flags: qr rd ra ad; QUERY: 1...")
+                if (trimmed_line.has_prefix (";;") && trimmed_line.contains ("flags:")) {
+                    parse_header_flags (trimmed_line, result);
+                    continue;
+                }
+
+                // Parse responding server (e.g., ";; SERVER: 127.0.0.53#53(127.0.0.53)")
+                if (trimmed_line.has_prefix (";;") && trimmed_line.contains ("SERVER:")) {
+                    parse_responding_server (trimmed_line, result);
                     continue;
                 }
 
@@ -237,8 +294,8 @@ namespace Digger {
                 } else {
                     // Without section headers, assume all DNS records are answers
                     // unless they contain stats info
-                    if (trimmed_line.has_prefix (";;")) {
-                        continue; // Skip stats lines
+                    if (trimmed_line.has_prefix (";")) {
+                        continue; // Skip comment / stats lines
                     }
                     current_section = ParseSection.ANSWER;
                 }
@@ -265,7 +322,7 @@ namespace Digger {
             }
         }
 
-        private void parse_short_output (string output, QueryResult result) {
+        private static void parse_short_output (string output, QueryResult result) {
             var lines = output.split ("\n");
             foreach (string line in lines) {
                 string trimmed_line = line.strip ();
@@ -276,66 +333,69 @@ namespace Digger {
             }
         }
 
-        private DnsRecord? parse_dns_record_line (string line) {
-            var parts = line.split_set (" \t");
-            var clean_parts = new Gee.ArrayList<string> ();
+        internal static DnsRecord? parse_dns_record_line (string line) {
+            // Scan the first 4 whitespace-separated tokens (name, TTL, class, type)
+            // and keep the remainder intact so quoted TXT records preserve internal spaces.
+            string[] header_tokens = new string[4];
+            int token_count = 0;
+            int pos = 0;
+            int len = line.length;
 
-            // Remove empty parts
-            foreach (string part in parts) {
-                if (part.strip ().length > 0) {
-                    clean_parts.add (part.strip ());
+            while (pos < len && token_count < 4) {
+                while (pos < len && (line[pos] == ' ' || line[pos] == '\t')) {
+                    pos++;
                 }
+                if (pos >= len) {
+                    break;
+                }
+                int start = pos;
+                while (pos < len && line[pos] != ' ' && line[pos] != '\t') {
+                    pos++;
+                }
+                header_tokens[token_count] = line.substring (start, pos - start);
+                token_count++;
             }
+
+            while (pos < len && (line[pos] == ' ' || line[pos] == '\t')) {
+                pos++;
+            }
+
+            string raw_value = (pos < len) ? line.substring (pos).strip () : "";
 
             // SEC-004: Enhanced bounds checking - minimum 5 fields expected:
             // name, TTL, class (IN), type, value
-            if (clean_parts.size < Constants.MIN_DNS_RECORD_FIELDS) {
-                if (clean_parts.size > 0) {
+            if (token_count < 4 || raw_value.length == 0) {
+                if (token_count > 0) {
                     warning ("Skipping malformed DNS record line (insufficient fields): %s", line);
                 }
                 return null;
             }
 
-            // SEC-004: Safe array access with bounds checking
-            string name = clean_parts[0];
-            string ttl_str = clean_parts[1];
-            // clean_parts[2] is typically class (IN, CH, etc.) - skip it
-            string type_str = clean_parts[3];
+            string name = header_tokens[0];
+            string ttl_str = header_tokens[1];
+            // header_tokens[2] is typically class (IN, CH, etc.) - skip it
+            string type_str = header_tokens[3];
 
             int ttl = int.parse (ttl_str);
             RecordType record_type = RecordType.from_string (type_str);
 
-            // SEC-004: Get the value (everything after the record type) with bounds check
-            var value_parts = new Gee.ArrayList<string> ();
-            if (clean_parts.size > 4) {
-                for (int i = 4; i < clean_parts.size; i++) {
-                    value_parts.add (clean_parts[i]);
-                }
-            }
-
-            string value = string.joinv (" ", value_parts.to_array ());
+            string value = raw_value;
+            int priority = -1;
 
             // SEC-004: Handle MX records specially for priority with bounds checking
-            int priority = -1;
             if (record_type == RecordType.MX) {
-                if (clean_parts.size >= 5) {
-                    priority = int.parse (clean_parts[4]);
-                    value_parts.clear ();
-
-                    // SEC-004: Bounds check before accessing index 5
-                    if (clean_parts.size >= 6) {
-                        for (int i = 5; i < clean_parts.size; i++) {
-                            value_parts.add (clean_parts[i]);
-                        }
-                        value = string.joinv (" ", value_parts.to_array ());
-                    } else {
-                        // Malformed MX record - has priority but no hostname
-                        warning ("Skipping malformed MX record (missing hostname): %s", line);
-                        return null;
-                    }
-                } else {
-                    // Malformed MX record - no value at all
-                    warning ("Skipping malformed MX record (no priority/value): %s", line);
+                int sp = 0;
+                while (sp < raw_value.length && raw_value[sp] != ' ' && raw_value[sp] != '\t') {
+                    sp++;
+                }
+                if (sp == 0 || sp >= raw_value.length) {
+                    warning ("Skipping malformed MX record (missing hostname): %s", line);
+                    return null;
+                }
+                priority = int.parse (raw_value.substring (0, sp));
+                value = raw_value.substring (sp).strip ();
+                if (value.length == 0) {
+                    warning ("Skipping malformed MX record (missing hostname): %s", line);
                     return null;
                 }
             }
@@ -343,18 +403,26 @@ namespace Digger {
             var record = new DnsRecord (name, record_type, ttl, value, priority);
 
             // Parse RRSIG specific fields
-            if (record_type == RecordType.RRSIG && value_parts.size >= 8) {
-                record.rrsig_type_covered = value_parts[0];
-                record.rrsig_algorithm = value_parts[1];
-                record.rrsig_expiration = value_parts[4];
-                record.rrsig_key_tag = value_parts[6];
-                // Signature is in value_parts[8] and onwards
+            if (record_type == RecordType.RRSIG) {
+                var value_parts = new Gee.ArrayList<string> ();
+                foreach (string part in raw_value.split_set (" \t")) {
+                    string t = part.strip ();
+                    if (t.length > 0) {
+                        value_parts.add (t);
+                    }
+                }
+                if (value_parts.size >= 8) {
+                    record.rrsig_type_covered = value_parts[0];
+                    record.rrsig_algorithm = value_parts[1];
+                    record.rrsig_expiration = value_parts[4];
+                    record.rrsig_key_tag = value_parts[6];
+                }
             }
 
             return record;
         }
 
-        private void parse_header_status (string line, QueryResult result) {
+        private static void parse_header_status (string line, QueryResult result) {
             // Example: ";; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 49919"
             if (line.contains ("status:")) {
                 var parts = line.split ("status:");
@@ -392,7 +460,53 @@ namespace Digger {
             }
         }
 
-        private void parse_query_time (string line, QueryResult result) {
+        private static void parse_header_flags (string line, QueryResult result) {
+            // Example: ";; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1"
+            int idx = line.index_of ("flags:");
+            if (idx < 0) {
+                return;
+            }
+            string after = line.substring (idx + 6);
+            int semi = after.index_of (";");
+            string flag_segment = (semi >= 0) ? after.substring (0, semi) : after;
+            foreach (string token in flag_segment.split_set (" \t")) {
+                string flag = token.strip ().down ();
+                switch (flag) {
+                    case "ad":
+                        result.dnssec_ad_flag = true;
+                        break;
+                    case "aa":
+                        result.is_authoritative = true;
+                        break;
+                    case "tc":
+                        result.is_truncated = true;
+                        break;
+                }
+            }
+        }
+
+        private static void parse_responding_server (string line, QueryResult result) {
+            // Example: ";; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)"
+            int idx = line.index_of ("SERVER:");
+            if (idx < 0) {
+                return;
+            }
+            string after = line.substring (idx + 7).strip ();
+            if (after.length == 0) {
+                return;
+            }
+            // Strip parenthesized details / transport suffix, keeping address#port (or address if #53)
+            int paren = after.index_of ("(");
+            string server_token = (paren >= 0) ? after.substring (0, paren).strip () : after.split (" ")[0].strip ();
+            if (server_token.has_suffix ("#53")) {
+                server_token = server_token.substring (0, server_token.length - 3);
+            }
+            if (server_token.length > 0) {
+                result.responding_server = server_token;
+            }
+        }
+
+        private static void parse_query_time (string line, QueryResult result) {
             // Example: ";; Query time: 23 msec"
             var parts = line.split (":");
             if (parts.length >= 2) {
@@ -404,7 +518,7 @@ namespace Digger {
             }
         }
 
-        private QueryStatus parse_dig_error (string stdout, string stderr) {
+        internal static QueryStatus parse_dig_error (string stdout, string stderr) {
             string combined = stdout + " " + stderr;
             string lower_combined = combined.down ();
 
@@ -412,6 +526,8 @@ namespace Digger {
                 return QueryStatus.NXDOMAIN;
             } else if (lower_combined.contains ("servfail")) {
                 return QueryStatus.SERVFAIL;
+            } else if (lower_combined.contains ("refused")) {
+                return QueryStatus.REFUSED;
             } else if (lower_combined.contains ("timeout") || lower_combined.contains ("timed out")) {
                 return QueryStatus.TIMEOUT;
             } else {
@@ -423,11 +539,16 @@ namespace Digger {
             return GLib.Environment.find_program_in_path (DIG_COMMAND) != null;
         }
 
-        private bool is_valid_domain (string domain) {
+        internal static bool is_valid_domain (string domain) {
             // SEC-003: Simplified validation relying on GLib's IDN conversion
             // This ensures robust support for IDNs while blocking command injection
             
             if (domain.length == 0) return false;
+
+            // Allow valid IPv6 literals directly
+            if (domain.contains (":")) {
+                return ValidationUtils.is_valid_ipv6 (domain);
+            }
 
             // Convert to ASCII (Punycode) for validation
             // This handles IDN and basic length checks implicit in the conversion
@@ -441,20 +562,10 @@ namespace Digger {
             if (ascii_domain.has_prefix ("-")) {
                 return false;
             }
-            
-            // Allow IPv6 literals which contain colons
-            if (ascii_domain.contains (":")) {
-                return true;
-            }
-            
+
             // Basic character set check to be safe (alphanumeric, hyphen, dot, underscore)
             // We use the converted ASCII domain for this check
-            try {
-                // Correct regex: hyphen at the end to avoid range interpretation
-                return Regex.match_simple ("^[a-zA-Z0-9._-]+$", ascii_domain);
-            } catch (RegexError e) {
-                return false; // Should not happen with ASCII
-            }
+            return Regex.match_simple ("^[a-zA-Z0-9._-]+$", ascii_domain);
         }
 
         private enum ParseSection {

@@ -148,48 +148,51 @@ namespace Digger {
                 return null;
             }
 
-            try {
-                Json.Object obj = node.get_object ();
-                var result = new QueryResult ();
-
-                result.domain = obj.get_string_member ("domain");
-                result.query_type = RecordType.from_string (obj.get_string_member ("query_type"));
-                result.dns_server = obj.get_string_member ("dns_server");
-                result.query_time_ms = obj.get_double_member ("query_time_ms");
-                result.status = (QueryStatus) obj.get_int_member ("status");
-                
-                // Parse timestamp
-                string timestamp_str = obj.get_string_member ("timestamp");
-                result.timestamp = new DateTime.from_iso8601 (timestamp_str, null);
-
-                // Parse advanced options
-                if (obj.has_member ("reverse_lookup")) {
-                    result.reverse_lookup = obj.get_boolean_member ("reverse_lookup");
-                }
-                if (obj.has_member ("trace_path")) {
-                    result.trace_path = obj.get_boolean_member ("trace_path");
-                }
-                if (obj.has_member ("short_output")) {
-                    result.short_output = obj.get_boolean_member ("short_output");
-                }
-
-                // Parse DNS records sections
-                if (obj.has_member ("answer_section")) {
-                    parse_dns_records_array (obj.get_array_member ("answer_section"), result.answer_section);
-                }
-                if (obj.has_member ("authority_section")) {
-                    parse_dns_records_array (obj.get_array_member ("authority_section"), result.authority_section);
-                }
-                if (obj.has_member ("additional_section")) {
-                    parse_dns_records_array (obj.get_array_member ("additional_section"), result.additional_section);
-                }
-
-                return result;
-
-            } catch (Error e) {
-                warning (@"Failed to parse query result from JSON: $(e.message)");
+            Json.Object obj = node.get_object ();
+            if (!obj.has_member ("domain") || !obj.has_member ("query_type")) {
                 return null;
             }
+
+            var result = new QueryResult ();
+
+            result.domain = obj.get_string_member ("domain");
+            result.query_type = RecordType.from_string (obj.get_string_member ("query_type"));
+            result.dns_server = obj.has_member ("dns_server") ? obj.get_string_member ("dns_server") : "System default";
+            result.query_time_ms = obj.has_member ("query_time_ms") ? obj.get_double_member ("query_time_ms") : 0;
+            result.status = obj.has_member ("status") ? (QueryStatus) obj.get_int_member ("status") : QueryStatus.SUCCESS;
+
+            // Parse timestamp
+            if (obj.has_member ("timestamp")) {
+                string timestamp_str = obj.get_string_member ("timestamp");
+                var parsed_ts = new DateTime.from_iso8601 (timestamp_str, null);
+                if (parsed_ts != null) {
+                    result.timestamp = parsed_ts;
+                }
+            }
+
+            // Parse advanced options
+            if (obj.has_member ("reverse_lookup")) {
+                result.reverse_lookup = obj.get_boolean_member ("reverse_lookup");
+            }
+            if (obj.has_member ("trace_path")) {
+                result.trace_path = obj.get_boolean_member ("trace_path");
+            }
+            if (obj.has_member ("short_output")) {
+                result.short_output = obj.get_boolean_member ("short_output");
+            }
+
+            // Parse DNS records sections
+            if (obj.has_member ("answer_section")) {
+                parse_dns_records_array (obj.get_array_member ("answer_section"), result.answer_section);
+            }
+            if (obj.has_member ("authority_section")) {
+                parse_dns_records_array (obj.get_array_member ("authority_section"), result.authority_section);
+            }
+            if (obj.has_member ("additional_section")) {
+                parse_dns_records_array (obj.get_array_member ("additional_section"), result.additional_section);
+            }
+
+            return result;
         }
 
         private void parse_dns_records_array (Json.Array array, Gee.ArrayList<DnsRecord> records) {

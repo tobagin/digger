@@ -246,9 +246,24 @@ namespace Digger {
                 return "";
             }
 
-            var addr = new GLib.InetAddress.from_string (trimmed);
-            if (addr != null) {
-                return addr.to_string ().down ();
+            string host;
+            int port;
+            if (ValidationUtils.parse_dns_server_endpoint (trimmed, out host, out port)) {
+                var addr = new GLib.InetAddress.from_string (host);
+                string canonical_host;
+                bool is_ipv6 = false;
+                if (addr != null) {
+                    canonical_host = addr.to_string ().down ();
+                    is_ipv6 = (addr.get_family () == GLib.SocketFamily.IPV6);
+                } else {
+                    canonical_host = host.has_suffix (".")
+                        ? host.substring (0, host.length - 1).down ()
+                        : host.down ();
+                }
+                if (port > 0 && port != 53) {
+                    return is_ipv6 ? @"[$(canonical_host)]:$port" : @"$(canonical_host):$port";
+                }
+                return canonical_host;
             }
 
             if (trimmed.has_suffix (".")) {
@@ -281,7 +296,8 @@ namespace Digger {
         public async ComparisonResult? compare_servers (string domain, RecordType record_type,
                                                         bool reverse_lookup = false,
                                                         bool trace_path = false,
-                                                        bool short_output = false) {
+                                                        bool short_output = false,
+                                                        Cancellable? cancellable = null) {
             if (dns_servers.size == 0) {
                 comparison_error ("No DNS servers configured for comparison");
                 return null;
@@ -292,39 +308,49 @@ namespace Digger {
             }
 
             var comparison = new ComparisonResult (domain, record_type);
-            comparison_progress (0, dns_servers.size);
+            int total = dns_servers.size;
+            var ordered_results = new QueryResult?[total];
+            uint completed = 0;
+            int pending = total;
 
-            // Sequential execution with explicit yields to keep UI responsive
-            // This is slower than parallel, but guarantees the UI never freezes
-            for (int i = 0; i < dns_servers.size; i++) {
+            comparison_progress (0, (uint) total);
+
+            SourceFunc resume = compare_servers.callback;
+            for (int i = 0; i < total; i++) {
+                int idx = i;
                 var server = dns_servers[i];
-
-                // Perform async query (doesn't block main thread)
-                var result = yield dns_query.perform_query (
+                dns_query.perform_query.begin (
                     domain,
                     record_type,
                     server,
                     reverse_lookup,
                     trace_path,
-                    short_output
+                    short_output,
+                    false,
+                    cancellable,
+                    (obj, res) => {
+                        ordered_results[idx] = dns_query.perform_query.end (res);
+                        completed++;
+                        comparison_progress (completed, (uint) total);
+                        pending--;
+                        if (pending == 0) {
+                            Idle.add ((owned) resume);
+                        }
+                    }
                 );
+            }
 
-                if (result != null) {
-                    comparison.add_result (result);
-                }
+            if (pending > 0) {
+                yield;
+            }
 
-                // Update progress after each query
-                comparison_progress (i + 1, dns_servers.size);
+            if (cancellable != null && cancellable.is_cancelled ()) {
+                return null;
+            }
 
-                // CRITICAL: Explicit yield to GTK main loop
-                // This forces UI event processing between queries
-                // Without this, even async queries can appear to freeze the UI
-                if (i < dns_servers.size - 1) {  // Don't yield after last query
-                    Timeout.add (50, () => {
-                        compare_servers.callback ();
-                        return false;
-                    });
-                    yield;
+            for (int i = 0; i < total; i++) {
+                if (ordered_results[i] != null) {
+                    comparison.add_result (ordered_results[i]);
                 }
             }
 

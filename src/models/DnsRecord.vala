@@ -299,6 +299,12 @@ namespace Digger {
         public bool short_output { get; set; default = false; }
         public bool request_dnssec { get; set; default = false; }
 
+        // Parsed response metadata from dig
+        public string? responding_server { get; set; default = null; }
+        public bool dnssec_ad_flag { get; set; default = false; }
+        public bool is_authoritative { get; set; default = false; }
+        public bool is_truncated { get; set; default = false; }
+
         // Raw dig output for debugging
         public string raw_output { get; set; }
 

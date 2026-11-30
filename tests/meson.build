@@ -78,3 +78,20 @@ comparison_test_exe = executable('test-comparison',
 )
 
 test('comparison', comparison_test_exe)
+
+dns_query_test_exe = executable('test-dns-query',
+  'test-dns-query.vala',
+  project_root / 'src/models/DnsRecord.vala',
+  project_root / 'src/services/DnsQuery.vala',
+  project_root / 'src/utils/CommandGenerator.vala',
+  project_root / 'src/utils/ValidationUtils.vala',
+  project_root / 'src/utils/Constants.vala',
+  config_vala,
+  dependencies: [
+    gio_dep,
+    gee_dep,
+    json_glib_dep,
+  ],
+)
+
+test('dns-query', dns_query_test_exe)

@@ -32,16 +32,18 @@ namespace Digger {
             var builder = new StringBuilder ();
             builder.append ("dig");
 
-            // Add server specification if not default
-            if (result.dns_server != "" && !is_default_server (result.dns_server)) {
-                builder.append_printf (" @%s", shell_escape (result.dns_server));
+            // Add server specification (and optional port) if not default
+            append_server_args (builder, result.dns_server);
+
+            if (result.reverse_lookup) {
+                builder.append_printf (" -x %s", shell_escape (result.domain));
+            } else {
+                // Add domain (with proper escaping)
+                builder.append_printf (" %s", shell_escape (result.domain));
+
+                // Add record type
+                builder.append_printf (" %s", result.query_type.to_string ());
             }
-
-            // Add domain (with proper escaping)
-            builder.append_printf (" %s", shell_escape (result.domain));
-
-            // Add record type
-            builder.append_printf (" %s", result.query_type.to_string ());
 
             // Add flags for advanced options
             if (result.trace_path) {
@@ -52,8 +54,8 @@ namespace Digger {
                 builder.append (" +short");
             }
 
-            // Check for DNSSEC - we need to infer this from the presence of DNSSEC records
-            if (has_dnssec_records (result)) {
+            // Include +dnssec when explicitly requested or inferred from DNSSEC records
+            if (result.request_dnssec || has_dnssec_records (result)) {
                 builder.append (" +dnssec");
             }
 
@@ -70,13 +72,27 @@ namespace Digger {
             var builder = new StringBuilder ();
             builder.append ("dig");
 
-            if (dns_server != null && dns_server != "" && !is_default_server (dns_server)) {
-                builder.append_printf (" @%s", shell_escape (dns_server));
-            }
+            append_server_args (builder, dns_server);
 
             builder.append_printf (" -x %s", shell_escape (ip_address));
 
             return builder.str;
+        }
+
+        private void append_server_args (StringBuilder builder, string? dns_server) {
+            if (dns_server == null || is_default_server (dns_server)) {
+                return;
+            }
+            string host;
+            int port;
+            if (ValidationUtils.parse_dns_server_endpoint (dns_server, out host, out port)) {
+                builder.append_printf (" @%s", shell_escape (host));
+                if (port > 0) {
+                    builder.append_printf (" -p %d", port);
+                }
+            } else {
+                builder.append_printf (" @%s", shell_escape (dns_server.strip ()));
+            }
         }
 
         /**
@@ -94,11 +110,14 @@ namespace Digger {
          * Check if DNS server is a default/system server
          */
         private bool is_default_server (string server) {
+            string normalized = server.strip ().down ();
             // Common indicators of default/system resolver
-            return server == "127.0.0.53" ||
-                   server == "127.0.0.1" ||
-                   server.contains ("systemd-resolved") ||
-                   server == "";
+            return normalized == "" ||
+                   normalized == "system default" ||
+                   normalized == "system default (localhost)" ||
+                   normalized == "127.0.0.53" ||
+                   normalized == "127.0.0.1" ||
+                   normalized.contains ("systemd-resolved");
         }
 
         /**

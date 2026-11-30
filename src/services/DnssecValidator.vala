@@ -43,6 +43,7 @@ namespace Digger {
         public bool has_dnskey { get; set; default = false; }
         public bool has_ds { get; set; default = false; }
         public bool has_rrsig { get; set; default = false; }
+        public bool ad_flag_set { get; set; default = false; }
         public Gee.ArrayList<string> chain_of_trust { get; set; }
 
         public DnssecValidationResult () {
@@ -137,70 +138,98 @@ namespace Digger {
         public async DnssecValidationResult validate_domain (string domain, string? dns_server = null) {
             var result = new DnssecValidationResult ();
 
-            try {
-                var dnskey_result = yield dns_query.perform_query (
-                    domain,
-                    RecordType.DNSKEY,
-                    dns_server,
-                    false,
-                    false,
-                    false
-                );
+            var dnskey_result = yield dns_query.perform_query (
+                domain,
+                RecordType.DNSKEY,
+                dns_server,
+                false,
+                false,
+                false,
+                true
+            );
 
-                if (dnskey_result != null && dnskey_result.status == QueryStatus.SUCCESS) {
+            bool saw_servfail = false;
+            if (dnskey_result != null) {
+                if (dnskey_result.status == QueryStatus.SERVFAIL) {
+                    saw_servfail = true;
+                } else if (dnskey_result.status == QueryStatus.SUCCESS) {
                     result.has_dnskey = dnskey_result.answer_section.size > 0;
+                    if (dnskey_result.dnssec_ad_flag) {
+                        result.ad_flag_set = true;
+                    }
                     if (result.has_dnskey) {
                         result.chain_of_trust.add (@"DNSKEY records found for $domain");
                     }
                 }
+            }
 
-                var ds_result = yield dns_query.perform_query (
-                    domain,
-                    RecordType.DS,
-                    dns_server,
-                    false,
-                    false,
-                    false
-                );
+            var ds_result = yield dns_query.perform_query (
+                domain,
+                RecordType.DS,
+                dns_server,
+                false,
+                false,
+                false,
+                true
+            );
 
-                if (ds_result != null && ds_result.status == QueryStatus.SUCCESS) {
+            if (ds_result != null) {
+                if (ds_result.status == QueryStatus.SERVFAIL) {
+                    saw_servfail = true;
+                } else if (ds_result.status == QueryStatus.SUCCESS) {
                     result.has_ds = ds_result.answer_section.size > 0;
+                    if (ds_result.dnssec_ad_flag) {
+                        result.ad_flag_set = true;
+                    }
                     if (result.has_ds) {
                         result.chain_of_trust.add (@"DS records found for $domain");
                     }
                 }
+            }
 
-                var rrsig_result = yield dns_query.perform_query (
-                    domain,
-                    RecordType.RRSIG,
-                    dns_server,
-                    false,
-                    false,
-                    false
-                );
+            var rrsig_result = yield dns_query.perform_query (
+                domain,
+                RecordType.RRSIG,
+                dns_server,
+                false,
+                false,
+                false,
+                true
+            );
 
-                if (rrsig_result != null && rrsig_result.status == QueryStatus.SUCCESS) {
+            if (rrsig_result != null) {
+                if (rrsig_result.status == QueryStatus.SERVFAIL) {
+                    saw_servfail = true;
+                } else if (rrsig_result.status == QueryStatus.SUCCESS) {
                     result.has_rrsig = rrsig_result.answer_section.size > 0;
+                    if (rrsig_result.dnssec_ad_flag) {
+                        result.ad_flag_set = true;
+                    }
                     if (result.has_rrsig) {
                         result.chain_of_trust.add (@"RRSIG records found for $domain");
                     }
                 }
+            }
 
-                if (result.has_dnskey && result.has_ds && result.has_rrsig) {
-                    result.status = DnssecStatus.SECURE;
-                    result.chain_of_trust.add ("DNSSEC validation: SECURE");
-                } else if (result.has_dnskey || result.has_ds || result.has_rrsig) {
-                    result.status = DnssecStatus.INDETERMINATE;
-                    result.chain_of_trust.add ("DNSSEC validation: INDETERMINATE (incomplete chain)");
-                } else {
-                    result.status = DnssecStatus.INSECURE;
-                    result.chain_of_trust.add ("DNSSEC validation: INSECURE (no DNSSEC records)");
-                }
+            if (result.ad_flag_set) {
+                result.chain_of_trust.add ("Resolver set AD (Authenticated Data) flag");
+            }
 
-            } catch (Error e) {
-                warning ("DNSSEC validation failed: %s", e.message);
-                result.status = DnssecStatus.UNKNOWN;
-                result.chain_of_trust.add (@"DNSSEC validation error: $(e.message)");
+            if (saw_servfail && (result.has_ds || result.has_dnskey || !result.ad_flag_set)) {
+                result.status = DnssecStatus.BOGUS;
+                result.chain_of_trust.add ("DNSSEC validation: BOGUS (resolver returned SERVFAIL during DNSSEC lookup)");
+            } else if (result.ad_flag_set && (result.has_dnskey || result.has_ds || result.has_rrsig)) {
+                result.status = DnssecStatus.SECURE;
+                result.chain_of_trust.add ("DNSSEC validation: SECURE (authenticated by resolver)");
+            } else if (result.has_dnskey && result.has_ds && result.has_rrsig) {
+                result.status = DnssecStatus.SECURE;
+                result.chain_of_trust.add ("DNSSEC validation: SECURE");
+            } else if (result.has_dnskey || result.has_ds || result.has_rrsig) {
+                result.status = DnssecStatus.INDETERMINATE;
+                result.chain_of_trust.add ("DNSSEC validation: INDETERMINATE (incomplete chain)");
+            } else {
+                result.status = DnssecStatus.INSECURE;
+                result.chain_of_trust.add ("DNSSEC validation: INSECURE (no DNSSEC records)");
             }
 
             return result;
